@@ -18,7 +18,7 @@ document.addEventListener('touchstart', e => {
   swallowClick = false;
   const t = e.touches[0], target = e.target;
   if (!target.closest('#pager')) return;
-  const zone = target.closest('#dayView') ? 'day' : 'page';
+  const zone = target.closest('#dayPanel') ? 'day' : 'page';
   swipe = {x: t.clientX, y: t.clientY, time: Date.now(), zone, axis: null, dx: 0, timer: 0, target};
   const card = target.closest('.card');
   if (card && !target.closest('button:not(.rest)')) swipe.timer = setTimeout(() => startDrag(card, swipe.x, swipe.y), LONG_PRESS);
@@ -77,7 +77,7 @@ function startDrag(card, x, y) {
   if (!card.isConnected) return;
   /* Sürüklerken kartlar küçülür: ekrana daha çok hareket sığar */
   const old = card.getBoundingClientRect(), oldOffset = y - old.top;
-  $('#p-train').classList.add('sorting');
+  $('#dayPanel').classList.add('sorting');
   const r = card.getBoundingClientRect();
   const ghost = card.cloneNode(true);
   ghost.classList.add('drag-ghost');
@@ -91,9 +91,6 @@ function startDrag(card, x, y) {
   chips.innerHTML = S.program.days.map((d, i) => `<span data-i="${i}">${WEEKDAYS[d.weekday].slice(0, 3)}</span>`).join('');
   chips.hidden = false;
   document.body.appendChild(ghost);
-  /* Tutulan hareket parmağın altında kalacak şekilde sayfa ayarlanır */
-  fitDay();
-  $('#p-train').scrollTop += ph.getBoundingClientRect().top - (y - Math.min(oldOffset, r.height / 2));
   drag = {id: card.dataset.id, card, ghost, ph, x, y, ox: x - r.left, oy: Math.min(oldOffset, r.height / 2), edgeSince: 0, overChip: -1, chipSince: 0};
   window.dragActive = true;
   if (navigator.vibrate) navigator.vibrate(35);
@@ -104,7 +101,7 @@ function updateDrag() {
   if (!drag) return;
   const {x, y, ghost, ph} = drag, now = Date.now(), n = S.program.days.length;
   ghost.style.left = (x - drag.ox) + 'px'; ghost.style.top = (y - drag.oy) + 'px';
-  const chips = $('#chips');
+  const view = $('#dayView').getBoundingClientRect(), chips = $('#chips');
   const chip = [...chips.children].find(c => { const r = c.getBoundingClientRect(); return x >= r.left && x <= r.right && y >= r.top - 14 && y <= r.bottom + 6; });
   const ci = chip ? +chip.dataset.i : -1;
   if (ci !== drag.overChip) { drag.overChip = ci; drag.chipSince = now; }
@@ -114,10 +111,9 @@ function updateDrag() {
   else if (!drag.edgeSince) drag.edgeSince = now;
   else if (now - drag.edgeSince > 650 && dayIdx + side >= 0 && dayIdx + side < n) { showDay(dayIdx + side); drag.edgeSince = now; }
   [...chips.children].forEach((c, i) => c.classList.toggle('on', i === dayIdx));
-  const pane = $('#dayTrack').children[dayIdx], scroller = $('#p-train');
-  const upper = document.querySelector('.top').getBoundingClientRect().bottom, lower = $('#nav').getBoundingClientRect().top;
-  if (!chip && y < upper + 45) scroller.scrollTop -= 10;
-  if (y > lower - 60) scroller.scrollTop += 10;
+  const pane = $('#dayTrack').children[dayIdx];
+  if (y < view.top + 40 && y > view.top - 4) pane.scrollTop -= 9;
+  if (y > view.bottom - 40 && y < view.bottom + 30) pane.scrollTop += 9;
   const empty = pane.querySelector('.empty'); if (empty) empty.remove();
   const next = [...pane.querySelectorAll('.card:not(.dragging)')].find(c => {
     /* Kaydırma animasyonundan etkilenmemesi için yalnızca dikey konum kullanılır */
@@ -125,12 +121,12 @@ function updateDrag() {
   });
   if (next) { if (ph.nextElementSibling !== next || ph.parentElement !== pane) pane.insertBefore(ph, next); }
   else if (ph.parentElement !== pane || pane.lastElementChild !== ph) pane.appendChild(ph);
-  fitDay();
 }
 function endDrag(drop) {
   const d = drag; drag = null; window.dragActive = false;
   clearInterval(d.loop);
-  const inside = d.y <= $('#nav').getBoundingClientRect().top;
+  const view = $('#dayPanel').getBoundingClientRect();
+  const inside = d.y >= view.top - 40 && d.y <= view.bottom + 20;
   if (drop && inside) {
     const day = S.program.days[dayIdx];
     let index = 0;
@@ -140,14 +136,8 @@ function endDrag(drop) {
     if (d.overChip >= 0 && d.overChip !== dayIdx) { dayIdx = d.overChip; index = target.ex.length; }
     moveExercise(d.id, target.id, index);
   }
-  d.ghost.remove(); d.ph.remove(); $('#chips').hidden = true; $('#p-train').classList.remove('sorting');
+  d.ghost.remove(); d.ph.remove(); $('#chips').hidden = true; $('#dayPanel').classList.remove('sorting');
   renderTrain(); renderDesign();
-  if (drop && inside) {
-    const card = $('#dayTrack').children[dayIdx]?.querySelector(`.card[data-id="${d.id}"]`);
-    if (card) { const sc = $('#p-train'), r = card.getBoundingClientRect(), upper = document.querySelector('.top').getBoundingClientRect().bottom, lower = $('#nav').getBoundingClientRect().top;
-      if (r.top < upper) sc.scrollTop -= upper - r.top; else if (r.bottom > lower) sc.scrollTop += r.bottom - lower + 8;
-      card.classList.add('pop-soft'); }
-  }
 }
 
 /* Android geri tuşu */
@@ -160,7 +150,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) refr
 /* Odaklanan alan sayfayı yana kaydırmasın */
 $('#app').addEventListener('scroll', () => $('#app').scrollLeft = 0);
 
-flushDrafts();
+commitDue();
 dayIdx = startDay();
 refresh.date = today();
 applyTheme();
