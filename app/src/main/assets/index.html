@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Over Out</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body data-theme="gri">
+<div id="app">
+  <div id="pager">
+    <section class="page" id="p-train">
+      <header class="head"><div><h1 id="dayName"></h1><p id="daySub"></p></div><div id="dots"></div></header>
+      <div class="panel" id="dayPanel"><div id="chips" hidden></div><div id="dayView"><div id="dayTrack"></div></div></div>
+      <div class="panel" id="histPanel"></div>
+    </section>
+    <section class="page scroll" id="p-design"></section>
+    <section class="page scroll" id="p-profile"></section>
+  </div>
+  <nav id="nav">
+    <button data-page="0" aria-label="Antrenman Programı"><svg viewBox="0 0 24 24"><path d="M3 9v6M6 6v12M18 6v12M21 9v6M6 12h12"/></svg><span>Antrenman</span></button>
+    <button data-page="1" aria-label="Program Tasarla"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><path d="M12 7v10M7 12h10"/></svg><span>Tasarla</span></button>
+    <button data-page="2" aria-label="Kişisel Bilgiler"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.5 3.5-7 8-7s8 2.5 8 7"/></svg><span>Kişisel</span></button>
+  </nav>
+</div>
+<div id="timer" hidden></div>
+<div id="toast" hidden></div>
+<div id="modal" hidden><div id="sheet"></div></div>
+<script src="data.js"></script>
+<script src="app.js"></script>
+<script src="gestures.js"></script>
+</body>
+</html>
