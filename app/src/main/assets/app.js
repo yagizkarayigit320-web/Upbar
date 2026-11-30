@@ -49,45 +49,42 @@ function save() {
 }
 
 /* ---------- Günlük kayıt ---------- */
-/* Taslak, girildiği andan sonraki ilk kayıt saatinde geçmişe yazılır. Uygulama kapalıysa
-   açılışta yazılır; tarih her zaman antrenmanın yapıldığı gündür. */
-function commitTime(ts) {
-  const d = new Date(ts);
-  d.setHours(S.settings.saveH, S.settings.saveM, 0, 0);
-  if (d.getTime() <= ts) d.setDate(d.getDate() + 1);
-  return d.getTime();
-}
-function commit(id) {
-  const d = S.drafts[id];
-  if (!d) return;
-  (S.history[id] = S.history[id] || {})[d.date] = {kg: d.kg, sets: d.sets, reps: d.reps};
-  delete S.drafts[id];
-}
-function commitDue(now = Date.now()) {
-  const due = Object.keys(S.drafts).filter(id => now >= commitTime(S.drafts[id].ts));
-  due.forEach(commit);
-  if (due.length) save();
-  return due.length;
+/* Girilen her değer anında bugünün tarihiyle geçmişe yazılır. */
+/* Eski sürümde kayıt saatini bekleyen veriler geçmişe taşınır */
+function flushDrafts() {
+  const ids = Object.keys(S.drafts);
+  ids.forEach(id => {
+    const d = S.drafts[id];
+    (S.history[id] = S.history[id] || {})[d.date] = {kg: d.kg, sets: d.sets, reps: d.reps};
+    delete S.drafts[id];
+  });
+  if (ids.length) save();
 }
 function lastEntry(id) {
   const h = S.history[id] || {};
   const k = Object.keys(h).sort().pop();
   return k ? Object.assign({date: k}, h[k]) : null;
 }
+/* Aynı isimli hareket başka günde de varsa, kaydı olmayan kopya oradaki son kilodan başlar */
+function sameNameKg(id) {
+  const key = i => S.ex[i].name.trim().toLocaleLowerCase('tr');
+  let best = null;
+  Object.keys(S.ex).filter(i => i !== id && key(i) === key(id)).forEach(i => {
+    const e = lastEntry(i);
+    if (e && e.kg !== null && (!best || e.date > best.date)) best = e;
+  });
+  return best ? best.kg : null;
+}
 function current(id) {
-  const x = S.ex[id], d = S.drafts[id];
-  if (d) return {kg: d.kg, sets: d.sets, reps: d.reps, logged: d.date === today()};
-  const l = lastEntry(id);
+  const x = S.ex[id], l = lastEntry(id);
   if (l) return {kg: l.kg, sets: l.sets, reps: l.reps, logged: l.date === today()};
-  return {kg: null, sets: x.sets, reps: x.repMin, logged: false};
+  return {kg: sameNameKg(id), sets: x.sets, reps: x.repMin, logged: false};
 }
 function setToday(id, field, value) {
-  commitDue();
-  if (S.drafts[id] && S.drafts[id].date !== today()) commit(id);
   const c = current(id);
-  const d = {date: today(), ts: Date.now(), kg: c.kg, sets: c.sets, reps: c.reps};
-  if (field) d[field] = value;
-  S.drafts[id] = d;
+  const e = {kg: c.kg, sets: c.sets, reps: c.reps};
+  if (field) e[field] = value;
+  (S.history[id] = S.history[id] || {})[today()] = e;
   save();
 }
 
@@ -111,6 +108,8 @@ const restText = x => {
 };
 const repText = x => (x.repMin === x.repMax ? x.repMin : x.repMin + '-' + x.repMax) + (x.unit === 'sn' ? ' sn' : '');
 const PENCIL = '<svg viewBox="0 0 24 24"><path d="M4 20l4-1L20 7l-3-3L5 16zM14 7l3 3"/></svg>';
+const ARROW_UP = '<svg class="arrow" viewBox="0 0 24 24"><path d="M12 20V5M5 11.5L12 4.5l7 7"/></svg>';
+const ARROW_DOWN = '<svg class="arrow" viewBox="0 0 24 24"><path d="M12 4v15M5 12.5l7 7 7-7"/></svg>';
 const CHECK = '<svg viewBox="0 0 24 24"><path d="M4 12.5l5 5L20 6.5"/></svg>';
 
 /* ---------- Antrenman sayfası ---------- */
@@ -122,9 +121,9 @@ function startDay() {
 }
 function stepper(id, field, text, hint) {
   const names = {kg: 'Kilo', sets: 'Set', reps: 'Tekrar'};
-  return `<div><div class="step"><button data-a="dec" data-id="${id}" data-f="${field}" aria-label="${names[field]} azalt">↓</button>
+  return `<div><div class="step"><button data-a="dec" data-id="${id}" data-f="${field}" aria-label="${names[field]} azalt">${ARROW_DOWN}</button>
   <button class="val" data-a="type" data-id="${id}" data-f="${field}">${text}</button>
-  <button data-a="inc" data-id="${id}" data-f="${field}" aria-label="${names[field]} artır">↑</button></div><div class="hint">${hint}</div></div>`;
+  <button data-a="inc" data-id="${id}" data-f="${field}" aria-label="${names[field]} artır">${ARROW_UP}</button></div><div class="hint">${hint}</div></div>`;
 }
 function cardHtml(id) {
   const x = S.ex[id], c = current(id);
@@ -142,12 +141,21 @@ function cardHtml(id) {
 function renderTrain() {
   const days = S.program.days;
   dayIdx = Math.max(0, Math.min(dayIdx, days.length - 1));
-  const scrolls = {};
-  document.querySelectorAll('.dayPane').forEach(p => scrolls[p.dataset.day] = p.scrollTop);
+  const top = $('#p-train').scrollTop;
   $('#dayTrack').innerHTML = days.map(d => `<div class="dayPane" data-day="${d.id}">${d.ex.map(cardHtml).join('') || '<p class="empty">Bu günde hareket yok. “Tasarla” sayfasından ekleyebilirsin.</p>'}</div>`).join('') ||
     '<div class="dayPane"><p class="empty">Henüz gün yok. “Tasarla” sayfasından gün ekle.</p></div>';
-  document.querySelectorAll('.dayPane').forEach(p => p.scrollTop = scrolls[p.dataset.day] || 0);
   showDay(dayIdx, false);
+  $('#p-train').scrollTop = top;
+}
+/* Gün alanının yüksekliği o günün hareket sayısı kadar uzar */
+function fitDay() {
+  const p = $('#dayTrack').children[dayIdx];
+  if (p) $('#dayView').style.height = p.offsetHeight + 'px';
+}
+window.addEventListener('resize', fitDay);
+function bump(id, selector, cls = 'bump') {
+  const el = document.querySelector(`.card[data-id="${id}"] ${selector}`);
+  if (el) el.classList.add(cls);
 }
 function showDay(i, animate = true) {
   const days = S.program.days, before = dayIdx;
@@ -160,7 +168,8 @@ function showDay(i, animate = true) {
   $('#daySub').textContent = d ? d.title : '';
   $('#dots').innerHTML = days.map((_, j) => `<i class="${j === dayIdx ? 'on' : ''}"></i>`).join('');
   if (!animate || dayIdx !== before) renderHistory();
-  if (dayIdx !== before) $('#histPanel').scrollTop = 0;
+  fitDay();
+  if (dayIdx !== before && !window.dragActive) $('#p-train').scrollTop = 0;
 }
 function weekStarts() {
   const m = new Date(); m.setHours(12, 0, 0, 0);
@@ -171,10 +180,7 @@ function renderHistory() {
   const d = S.program.days[dayIdx], panel = $('#histPanel');
   if (!d) { panel.innerHTML = '<p class="empty">Kayıt yok.</p>'; return; }
   const weeks = weekStarts();
-  const pending = d.ex.some(id => S.drafts[id]);
-  const time = pad(S.settings.saveH) + ':' + pad(S.settings.saveM);
-  panel.innerHTML = `<div class="histHead"><div><h3 style="margin:0">Son 8 Hafta</h3><small>${pending ? `Girilen veriler saat ${time}’da buraya kaydedilecek` : `Otomatik kayıt saati: ${time}`}</small></div>
-    ${pending ? '<button class="btn small" data-a="saveNow">Şimdi kaydet</button>' : ''}</div>` +
+  panel.innerHTML = `<div class="histHead"><div><h3 style="margin:0">Son 8 Hafta</h3><small>Girdiğin değerler anında buraya yazılır</small></div></div>` +
     (d.ex.map(id => {
       const h = S.history[id] || {}, dates = Object.keys(h).sort();
       const cells = weeks.map(w => {
@@ -214,7 +220,7 @@ function typeModal(id, field) {
     e.preventDefault();
     const t = $('#v').value.trim().replace(',', '.'), v = Number(t);
     if (t === '' || !isFinite(v) || v < 0 || v > 2000 || (field !== 'kg' && !Number.isInteger(v))) { $('#err').textContent = 'Geçerli bir sayı yaz.'; return; }
-    setToday(id, field, v); closeModal(); renderTrain();
+    setToday(id, field, v); closeModal(); renderTrain(); bump(id, `[data-a=type][data-f=${field}]`);
   };
 }
 
@@ -264,8 +270,8 @@ function renderDesign() {
   ${S.program.days.map(d => `<div class="box"><div class="row"><div class="title"><b>${WEEKDAYS[d.weekday]}</b><small class="note">${esc(d.title)}</small></div>
       <button class="icon" data-a="editDay" data-day="${d.id}" aria-label="Günü düzenle">${PENCIL}</button></div>
     ${d.ex.map((id, i) => { const x = S.ex[id]; return `<div class="exrow"><div class="title"><b>${esc(x.name)}</b><small>${x.sets}×${repText(x)} · ⏱ ${restText(x)} · ±${num(x.step)} kg</small></div>
-      <button class="icon" data-a="up" data-day="${d.id}" data-i="${i}" aria-label="Yukarı taşı">↑</button>
-      <button class="icon" data-a="down" data-day="${d.id}" data-i="${i}" aria-label="Aşağı taşı">↓</button>
+      <button class="icon" data-a="up" data-day="${d.id}" data-i="${i}" aria-label="Yukarı taşı">${ARROW_UP}</button>
+      <button class="icon" data-a="down" data-day="${d.id}" data-i="${i}" aria-label="Aşağı taşı">${ARROW_DOWN}</button>
       <button class="icon" data-a="edit" data-id="${id}" aria-label="Düzenle">${PENCIL}</button></div>`; }).join('')}
     <button class="btn main" data-a="addEx" data-day="${d.id}">+ Hareket ekle</button></div>`).join('')}
   ${used.length < 7 ? '<button class="btn main" data-a="addDay">+ Gün ekle</button>' : ''}`;
@@ -302,7 +308,6 @@ function calories(p) {
 function renderProfile() {
   const p = S.profile || {}, r = S.profile ? calories(S.profile) : null, st = S.settings;
   const sel = (id, label, key, opts) => `<label>${label}<select id="${id}"><option value="">Seç…</option>${opts.map(([v, t]) => `<option value="${v}"${p[key] === v ? ' selected' : ''}>${t}</option>`).join('')}</select></label>`;
-  const opts = (n, cur) => Array.from({length: n}, (_, i) => `<option value="${i}"${i === cur ? ' selected' : ''}>${pad(i)}</option>`).join('');
   $('#p-profile').innerHTML = `<h2>Kişisel Bilgiler</h2>
   ${r ? `<div class="box kcal"><span>Günlük alman gereken kalori</span><strong>${r.target}</strong><span>kcal / gün</span>
     <p class="note">Bazal metabolizma: ${r.bmr} kcal · Kilo koruma: ${r.need} kcal</p>
@@ -318,8 +323,6 @@ function renderProfile() {
     <div class="err" id="perr"></div><button class="btn main">Hesapla ve kaydet</button></form>
   <div class="box"><h3>Tema</h3><div class="themes">${[['kirmizi', 'Kırmızı', '#ff4d57'], ['gri', 'Siyah-Gri', '#9aa0a6'], ['mavi', 'Mavi', '#4ea1ff']].map(([k, n, c]) =>
     `<button data-a="theme" data-t="${k}" class="${st.theme === k ? 'on' : ''}"><i style="background:${c}"></i>${n}</button>`).join('')}</div></div>
-  <div class="box"><h3>Antrenman kayıt saati</h3><div class="two"><label>Saat<select id="sh">${opts(24, st.saveH)}</select></label><label>Dakika<select id="sm">${opts(60, st.saveM)}</select></label></div>
-    <p class="note">Gün içinde girdiğin kilo, set ve tekrarlar bu saatte 8 haftalık geçmişe kaydedilir. Uygulama o sırada kapalıysa açtığında, antrenman gününün tarihiyle kaydedilir.</p></div>
   <div class="box"><h3>Yedekleme</h3><p class="note">Veriler yalnızca bu cihazda durur. Uygulamayı silersen kaybolmaması için ara ara yedek al.</p>
     <button class="btn" data-a="export">Yedeği dosyaya kaydet</button><button class="btn" data-a="import">Yedekten geri yükle</button><input type="file" id="file" accept=".json,application/json" hidden></div>`;
   $('#pf').onsubmit = e => {
@@ -332,15 +335,13 @@ function renderProfile() {
     S.profile = {weight, age, height, sex: $('#ps').value, job: n('#pj'), train: n('#pt'), goal: n('#pg')};
     save(); renderProfile(); $('#p-profile').scrollTop = 0; toast('Kaydedildi');
   };
-  const time = () => { commitDue(); S.settings.saveH = +$('#sh').value; S.settings.saveM = +$('#sm').value; save(); renderTrain(); toast('Kayıt saati güncellendi'); };
-  $('#sh').onchange = time; $('#sm').onchange = time;
   $('#file').onchange = e => { const f = e.target.files[0]; if (f) f.text().then(window.onImport); e.target.value = ''; };
 }
 window.onImport = raw => {
   let s = null;
   try { s = JSON.parse(raw); } catch (e) {}
   if (!validState(s)) { toast('Bu dosya geçerli bir yedek değil.'); return; }
-  ask('Yedeği geri yükle', 'Şu anki tüm veriler yedekteki verilerle değiştirilecek.', 'Geri yükle', () => { S = s; save(); applyTheme(); dayIdx = startDay(); renderAll(); toast('Yedek yüklendi'); });
+  ask('Yedeği geri yükle', 'Şu anki tüm veriler yedekteki verilerle değiştirilecek.', 'Geri yükle', () => { S = s; flushDrafts(); save(); applyTheme(); dayIdx = startDay(); renderAll(); toast('Yedek yüklendi'); });
 };
 window.onNativeMessage = toast;
 function applyTheme() {
@@ -374,10 +375,10 @@ document.addEventListener('click', e => {
   else if (a === 'inc' || a === 'dec') {
     const c = current(id), step = f === 'kg' ? S.ex[id].step : f === 'reps' && S.ex[id].unit === 'sn' ? 5 : 1;
     setToday(id, f, Math.max(0, Math.round(((c[f] || 0) + (a === 'inc' ? step : -step)) * 100) / 100));
-    renderTrain();
+    renderTrain(); bump(id, `[data-a=type][data-f=${f}]`); bump(id, `[data-a=${a}][data-f=${f}]`, 'flash');
   }
   else if (a === 'type') typeModal(id, f);
-  else if (a === 'log') { setToday(id); renderTrain(); toast('Bugünün antrenmanına eklendi'); }
+  else if (a === 'log') { setToday(id); renderTrain(); bump(id, '[data-a=log]', 'pop'); }
   else if (a === 'rest') startRest(S.ex[id].rest);
   else if (a === 'edit') exerciseModal(id);
   else if (a === 'addEx') exerciseModal(null, day.id);
@@ -385,7 +386,9 @@ document.addEventListener('click', e => {
     S.program.days.forEach(d => d.ex = d.ex.filter(x => x !== id));
     delete S.ex[id]; delete S.drafts[id]; delete S.history[id]; save(); renderAll();
   });
-  else if (a === 'up' || a === 'down') { const i = +b.dataset.i; moveExercise(day.ex[i], day.id, i + (a === 'up' ? -1 : 1)); renderAll(); }
+  else if (a === 'up' || a === 'down') { const i = +b.dataset.i; moveExercise(day.ex[i], day.id, i + (a === 'up' ? -1 : 1)); renderAll();
+    const j = Math.max(0, Math.min(i + (a === 'up' ? -1 : 1), day.ex.length - 1));
+    document.querySelector(`#p-design [data-a=${a}][data-day="${day.id}"][data-i="${j}"]`)?.classList.add('flash'); }
   else if (a === 'addDay') dayModal();
   else if (a === 'editDay') dayModal(day.id);
   else if (a === 'delDay') ask('Günü sil', 'Bu gün, içindeki hareketler ve kayıtları silinecek.', 'Sil', () => {
@@ -396,7 +399,6 @@ document.addEventListener('click', e => {
     Object.assign(S, a === 'newProg' ? {program: {name: 'Programım', days: []}, ex: {}} : defaultProgram(), {drafts: {}, history: {}});
     dayIdx = 0; save(); renderAll();
   });
-  else if (a === 'saveNow') { S.program.days[dayIdx].ex.forEach(commit); save(); renderTrain(); toast('Geçmişe kaydedildi'); }
   else if (a === 'entry') entryModal(id, b.dataset.w);
   else if (a === 'delEntry') { delete S.history[id][b.dataset.k]; save(); renderTrain(); entryModal(id, b.dataset.w); }
   else if (a === 'theme') { S.settings.theme = b.dataset.t; save(); applyTheme(); renderProfile(); }
@@ -412,7 +414,6 @@ document.addEventListener('contextmenu', e => { if (e.target.tagName !== 'INPUT'
 function renderAll() { renderTrain(); renderDesign(); renderProfile(); }
 function refresh() {
   if (window.dragActive) return;
-  const n = commitDue();
-  if (n || refresh.date !== today()) { refresh.date = today(); renderTrain(); }
+  if (refresh.date !== today()) { refresh.date = today(); renderTrain(); }
 }
 window.onAppResume = refresh;
