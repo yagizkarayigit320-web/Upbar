@@ -1,5 +1,6 @@
 'use strict';
 const WEEKDAYS = ['', 'Pazartesi', 'Salı', 'Çarşamba', 'Perşembe', 'Cuma', 'Cumartesi', 'Pazar'];
+const WD_SHORT = ['', 'Pzt', 'Sal', 'Çar', 'Per', 'Cum', 'Cmt', 'Paz'];
 const KEY = 'antrenman-veri';
 const $ = s => document.querySelector(s);
 const native = window.Android;
@@ -11,36 +12,49 @@ const iso = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.get
 const today = () => iso(new Date());
 
 /* ---------- Veri ---------- */
-function defaultProgram() {
-  const ex = {};
-  const days = DEFAULT_PROGRAM.map(([weekday, title, list]) => ({
-    id: uid(), weekday, title,
-    ex: list.map(([name, sets, repMin, repMax, rest, restMax, extra]) => {
-      const id = uid();
-      ex[id] = Object.assign({id, name, sets, repMin, repMax, rest, restMax: restMax || rest, step: 2.5, unit: 'tekrar', optional: false}, extra);
-      return id;
-    })
-  }));
-  return {program: {name: 'Upper Lower', days}, ex};
-}
+/* Birden fazla program tutulur: S.programs = [{id, name, days}], S.active = kullanılan programın id'si.
+   Her hareket (S.ex) tek bir programa aittir. */
 function freshState() {
-  return Object.assign({v: 1, drafts: {}, history: {}, profile: null, settings: {theme: 'gri', saveH: 0, saveM: 0}}, defaultProgram());
+  return {v: 2, programs: [], active: null, ex: {}, drafts: {}, history: {}, profile: null, settings: {theme: 'gri', saveH: 0, saveM: 0}};
+}
+/* Eski sürümün tek programlı verisi (v1) ilk program olarak taşınır ve kullanılmaya devam eder */
+function migrate(s) {
+  if (s && s.v === 1 && s.program) {
+    const id = uid();
+    s.programs = [{id, name: s.program.name || 'Programım', days: s.program.days}];
+    s.active = id; delete s.program; s.v = 2;
+  }
+  return s;
 }
 function validState(s) {
-  return !!(s && s.v === 1 && s.program && Array.isArray(s.program.days) && s.ex && s.drafts && s.history && s.settings &&
-    s.program.days.every(d => Array.isArray(d.ex) && d.ex.every(id => s.ex[id])));
+  return !!(s && s.v === 2 && Array.isArray(s.programs) && s.ex && s.drafts && s.history && s.settings &&
+    s.programs.every(p => p && p.id && Array.isArray(p.days) && p.days.every(d => Array.isArray(d.ex) && d.ex.every(id => s.ex[id]))));
 }
 function loadState() {
   let raw = null;
   try { raw = native ? native.load() : localStorage.getItem(KEY); } catch (e) {}
   if (raw) {
-    try { const s = JSON.parse(raw); if (validState(s)) return s; } catch (e) {}
+    try { const s = migrate(JSON.parse(raw)); if (validState(s)) return s; } catch (e) {}
     try { if (native) native.keepBroken(raw); else localStorage.setItem(KEY + '-bozuk', raw); } catch (e) {}
   }
   return freshState();
 }
 let S = loadState();
+const NO_PROGRAM = Object.freeze({id: null, name: '', days: Object.freeze([])});
+/* Antrenman sayfasının gösterdiği program (yoksa boş) */
+const prog = () => S.programs.find(p => p.id === S.active) || NO_PROGRAM;
+const allDays = () => S.programs.flatMap(p => p.days);
+const findDay = id => allDays().find(d => d.id === id);
+const progOfDay = id => S.programs.find(p => p.days.some(d => d.id === id));
+function deleteExercises(ids) { ids.forEach(x => { delete S.ex[x]; delete S.drafts[x]; delete S.history[x]; }); }
+/* Her değişiklik zaman damgası alır (bulut eşitlemesinde hangisinin yeni olduğu buna göre seçilir) ve buluta gönderilir */
 function save() {
+  S.updatedAt = Date.now();
+  persist();
+  if (window.cloudChanged) window.cloudChanged();
+}
+/* Yalnızca telefona yazar; zaman damgasını değiştirmez */
+function persist() {
   const raw = JSON.stringify(S);
   try {
     const ok = native ? native.save(raw) : (localStorage.setItem(KEY, raw), true);
@@ -80,9 +94,10 @@ function current(id) {
   if (l) return {kg: l.kg, sets: l.sets, reps: l.reps, logged: l.date === today()};
   return {kg: sameNameKg(id), sets: x.sets, reps: x.repMin, logged: false};
 }
+/* Set ve tekrar her zaman programdaki güncel değerden alınır (Programlarım'da değiştirilirse yeni kayıtlara yansır) */
 function setToday(id, field, value) {
-  const c = current(id);
-  const e = {kg: c.kg, sets: c.sets, reps: c.reps};
+  const c = current(id), x = S.ex[id];
+  const e = {kg: c.kg, sets: x.sets, reps: x.repMin};
   if (field) e[field] = value;
   (S.history[id] = S.history[id] || {})[today()] = e;
   save();
@@ -95,6 +110,9 @@ function toast(msg) {
   clearTimeout(toastT); toastT = setTimeout(() => t.hidden = true, 2600);
 }
 function openModal(html) { $('#sheet').innerHTML = html; $('#modal').hidden = false; $('#sheet').scrollTop = 0; }
+/* Açılır liste yerine dokunulan kutucuklar; seçilen değer kutunun data-v özelliğinde durur */
+const opts = (id, list, sel, cls = '') => `<div class="opts ${cls}" id="${id}" data-v="${sel}">${list.map(([v, t]) =>
+  `<button type="button" data-v="${v}" class="${String(v) === String(sel) ? 'on' : ''}">${t}</button>`).join('')}</div>`;
 function closeModal() { $('#modal').hidden = true; $('#sheet').innerHTML = ''; if (document.activeElement) document.activeElement.blur(); }
 function ask(title, text, yes, onYes) {
   openModal(`<h3>${esc(title)}</h3><p class="note">${esc(text)}</p><button class="btn danger" id="yes">${esc(yes)}</button><button class="btn" data-a="close">Vazgeç</button>`);
@@ -115,34 +133,31 @@ const CLOCK = '<svg class="clock" viewBox="0 0 24 24"><circle cx="12" cy="13" r=
 /* ---------- Antrenman sayfası ---------- */
 let dayIdx = 0;
 function startDay() {
-  const w = (new Date().getDay() + 6) % 7 + 1, days = S.program.days;
+  const w = (new Date().getDay() + 6) % 7 + 1, days = prog().days;
   let i = days.findIndex(d => d.weekday >= w);
   return i < 0 ? 0 : i;
 }
-function stepper(id, field, text, hint) {
-  const names = {kg: 'Kilo', sets: 'Set', reps: 'Tekrar'};
-  return `<div><div class="step"><button data-a="dec" data-id="${id}" data-f="${field}" aria-label="${names[field]} azalt">${ARROW_DOWN}</button>
-  <button class="val" data-a="type" data-id="${id}" data-f="${field}">${text}</button>
-  <button data-a="inc" data-id="${id}" data-f="${field}" aria-label="${names[field]} artır">${ARROW_UP}</button></div><div class="hint">${hint}</div></div>`;
+/* Antrenman kartında yalnızca kilo değiştirilir; set ve tekrar "Programlarım" sayfasında tutulur */
+function kgStepper(id, kg) {
+  return `<div class="step"><button data-a="dec" data-id="${id}" data-f="kg" aria-label="Kilo azalt">${ARROW_DOWN}</button>
+  <button class="val${kg === null ? ' none' : ''}" data-a="type" data-id="${id}" data-f="kg"><span>${kg === null ? '– kg' : num(kg) + '<small>kg</small>'}</span></button>
+  <button data-a="inc" data-id="${id}" data-f="kg" aria-label="Kilo artır">${ARROW_UP}</button></div>`;
 }
 function cardHtml(id) {
   const x = S.ex[id], c = current(id);
   return `<article class="card${c.logged ? ' logged' : ''}" data-id="${id}">
-  <div class="row"><div class="title"><b>${esc(x.name)}</b>
-    <button class="rest" data-a="rest" data-id="${id}" aria-label="Dinlenme süresi ${restText(x)}">${CLOCK}${restText(x)}</button>${x.optional ? '<span class="tag">İsteğe bağlı</span>' : ''}</div>
-    <button class="icon" data-a="edit" data-id="${id}" aria-label="Düzenle">${PENCIL}</button></div>
-  <div class="steppers">
-    ${stepper(id, 'kg', c.kg === null ? '– kg' : num(c.kg) + 'kg', `Artış: ${num(x.step)} kg`)}
-    ${stepper(id, 'sets', c.sets + ' set', `Önerilen: ${x.sets}`)}
-    ${stepper(id, 'reps', c.reps + (x.unit === 'sn' ? ' sn' : ' tk'), `Önerilen: ${repText(x)}`)}
-  </div></article>`;
+  <div class="info"><b>${esc(x.name)}</b>
+    <div class="sub"><button class="rest" data-a="rest" data-id="${id}" aria-label="Dinlenme süresi ${restText(x)}">${CLOCK}${restText(x)}</button><span class="plan">${x.sets} set × ${repText(x)}</span>${x.optional ? '<span class="tag">İsteğe bağlı</span>' : ''}</div></div>
+  ${kgStepper(id, c.kg)}</article>`;
 }
 function renderTrain() {
-  const days = S.program.days;
+  const p = prog(), days = p.days;
   dayIdx = Math.max(0, Math.min(dayIdx, days.length - 1));
   const top = $('#p-train').scrollTop;
-  $('#dayTrack').innerHTML = days.map(d => `<div class="dayPane" data-day="${d.id}">${d.ex.map(cardHtml).join('') || '<p class="empty">Bu günde hareket yok. “Tasarla” sayfasından ekleyebilirsin.</p>'}</div>`).join('') ||
-    '<div class="dayPane"><p class="empty">Henüz gün yok. “Tasarla” sayfasından gün ekle.</p></div>';
+  $('#histPanel').hidden = !days.length;
+  $('#dayTrack').innerHTML = days.map(d => `<div class="dayPane" data-day="${d.id}">${d.ex.map(cardHtml).join('') || '<p class="empty">Bu günde hareket yok. “Programlarım” sayfasından ekleyebilirsin.</p>'}</div>`).join('') ||
+    (p.id ? `<div class="dayPane"><div class="blank"><b>${esc(p.name)}</b><p>Bu programda henüz gün yok.</p><button class="btn main" data-a="openProg" data-p="${p.id}">Gün ekle</button></div></div>`
+      : `<div class="dayPane"><div class="blank"><b>Henüz programın yok</b><p>Programını oluştur, antrenmanların burada görünsün.</p><button class="btn main" data-a="create">Program Oluştur</button></div></div>`);
   showDay(dayIdx, false);
   $('#p-train').scrollTop = top;
 }
@@ -158,14 +173,14 @@ function bump(id, selector, cls = 'bump') {
 }
 let settleT;
 function showDay(i, animate = true) {
-  const days = S.program.days, before = dayIdx;
+  const days = prog().days, before = dayIdx;
   dayIdx = Math.max(0, Math.min(i, days.length - 1));
   const t = $('#dayTrack'), changed = dayIdx !== before;
   [...t.children].forEach((p, j) => p.classList.toggle('far', Math.abs(j - dayIdx) > 1 && j !== before));
   t.style.transition = animate ? 'transform .22s ease-out' : 'none';
   t.style.transform = `translate3d(${-100 * dayIdx}%,0,0)`;
   const d = days[dayIdx];
-  $('#dayName').textContent = d ? WEEKDAYS[d.weekday] : S.program.name;
+  $('#dayName').textContent = d ? WEEKDAYS[d.weekday] : 'Antrenman';
   $('#daySub').textContent = d ? d.title : '';
   $('#dots').innerHTML = days.map((_, j) => `<i class="${j === dayIdx ? 'on' : ''}"></i>`).join('');
   clearTimeout(settleT);
@@ -180,33 +195,48 @@ function showDay(i, animate = true) {
     settleT = setTimeout(() => { if (changed) renderHistory(); fitDay(); }, 240);
   }
 }
-function weekStarts() {
-  const m = new Date(); m.setHours(12, 0, 0, 0);
-  m.setDate(m.getDate() - (m.getDay() + 6) % 7);
-  return Array.from({length: 8}, (_, i) => { const d = new Date(m); d.setDate(d.getDate() - 7 * (7 - i)); return d; });
+const RANGES = [8, 12, 16, 24];
+const monday = d => { const m = new Date(d); m.setHours(12, 0, 0, 0); m.setDate(m.getDate() - (m.getDay() + 6) % 7); return m; };
+/* Grafik soldan sağa dolar: hareketin ilk kaydedildiği haftadan başlar. Kayıtlar aralıktan uzunsa son n hafta gösterilir. */
+function weekStarts(n, firstDate) {
+  const now = monday(new Date()), earliest = new Date(now); earliest.setDate(earliest.getDate() - 7 * (n - 1));
+  let start = firstDate ? monday(new Date(firstDate + 'T12:00')) : now;
+  if (start < earliest) start = earliest;
+  return Array.from({length: n}, (_, i) => { const d = new Date(start); d.setDate(d.getDate() + 7 * i); return d; });
 }
+const shortDate = d => `${d.getDate()}.${pad(d.getMonth() + 1)}`;
+/* Kutular her aralıkta aynı boydadır; 8 haftadan uzun aralıklarda şerit yana kaydırılır ve en son haftadan başlar */
 function renderHistory() {
-  const d = S.program.days[dayIdx], panel = $('#histPanel');
+  const d = prog().days[dayIdx], panel = $('#histPanel');
   if (!d) { panel.innerHTML = '<p class="empty">Kayıt yok.</p>'; return; }
-  const weeks = weekStarts();
-  panel.innerHTML = `<div class="histHead"><div><h3 style="margin:0">Son 8 Hafta</h3><small>Girdiğin değerler anında buraya yazılır</small></div></div>` +
+  const n = RANGES.includes(S.settings.weeks) ? S.settings.weeks : 8, scroll = n > 8;
+  panel.innerHTML = `<div class="histHead"><div><h3 style="margin:0">Son ${n} Hafta</h3><small>Girdiğin değerler anında buraya yazılır</small></div>
+    <div class="seg">${RANGES.map(w => `<button data-a="weeks" data-n="${w}" class="${w === n ? 'on' : ''}">${w}</button>`).join('')}</div></div>` +
     (d.ex.map(id => {
       const h = S.history[id] || {}, dates = Object.keys(h).sort();
+      const weeks = weekStarts(n, dates[0]);
       const cells = weeks.map(w => {
         const end = new Date(w); end.setDate(end.getDate() + 6);
         const k = dates.filter(x => x >= iso(w) && x <= iso(end)).pop();
         return {w, k, e: k ? h[k] : null};
       });
-      const max = Math.max(1, ...cells.map(c => c.e && c.e.kg || 0));
-      let prev = null;
-      return `<div class="hx"><b>${esc(S.ex[id].name)}</b><div class="weeks">${cells.map(c => {
-        let cls = '';
-        if (c.e && c.e.kg !== null) { if (prev !== null) cls = c.e.kg > prev ? 'up' : c.e.kg < prev ? 'down' : ''; prev = c.e.kg; }
+      const kgs = cells.filter(c => c.e && c.e.kg !== null).map(c => c.e.kg);
+      /* Çubuklar dönemdeki en düşük–en yüksek kiloya göre ölçeklenir; küçük artışlar da görünür */
+      const max = Math.max(0, ...kgs), min = Math.min(max, ...kgs);
+      const height = kg => max === min ? 70 : 20 + (kg - min) / (max - min) * 80;
+      const last = kgs.length ? kgs[kgs.length - 1] : null, diff = kgs.length > 1 ? last - kgs[0] : 0;
+      const summary = last === null ? '' : `<span><b>${num(last)} kg</b>${diff ? ` ${diff > 0 ? '+' : '−'}${num(Math.abs(diff))}` : ''}</span>`;
+      /* İlk hafta, aralıktan önceki son kayıtla kıyaslanır */
+      const beforeKey = dates.filter(k => k < iso(weeks[0])).pop();
+      let prev = beforeKey && h[beforeKey].kg !== null ? h[beforeKey].kg : null;
+      return `<div class="hx"><div class="hxHead"><b>${esc(S.ex[id].name)}</b>${summary}</div>
+        <div class="weeks${scroll ? ' scrollx' : ''}">${cells.map(c => {
+        /* Bir önceki kayda göre: fazla kaldırdıysa yeşil, az kaldırdıysa kırmızı, aynıysa gri */
+        let cls = 'same';
+        if (c.e && c.e.kg !== null) { if (prev !== null) cls = c.e.kg > prev ? 'up' : c.e.kg < prev ? 'down' : 'same'; prev = c.e.kg; }
         return `<button class="wk" ${c.e ? `data-a="entry" data-id="${id}" data-w="${iso(c.w)}"` : ''}>
-          <div class="barbox">${c.e && c.e.kg ? `<div class="bar" style="height:${Math.max(8, c.e.kg / max * 100)}%"></div>` : ''}</div>
-          <b class="${cls}">${c.e ? (c.e.kg === null ? '–' : num(c.e.kg)) : '·'}</b>
-          <span>${c.e ? c.e.sets + '×' + c.e.reps : '&nbsp;'}</span>
-          <span>${c.w.getDate()}.${pad(c.w.getMonth() + 1)}</span></button>`;
+          <div class="barbox">${c.e ? `<b>${c.e.kg === null ? '–' : num(c.e.kg)}</b>` : ''}${c.e && c.e.kg ? `<div class="bar ${cls}" style="height:${height(c.e.kg) * .7}%"></div>` : ''}</div>
+          <span>${c.k ? shortDate(new Date(c.k + 'T12:00')) : '&nbsp;'}</span></button>`;
       }).join('')}</div></div>`;
     }).join('') || '<p class="empty">Bu günde hareket yok.</p>');
 }
@@ -238,125 +268,207 @@ function exerciseModal(id, dayId) {
   const x = id ? S.ex[id] : null;
   const val = v => x ? esc(v) : '';
   const range = (a, b) => a === b ? a : a + '-' + b;
+  const day = dayId ? findDay(dayId) : null;
   openModal(`<form id="f" novalidate><h3>${x ? 'Hareketi düzenle' : 'Yeni hareket'}</h3>
-    <p class="note">${x ? 'Buradaki değişiklikler kalıcıdır.' : 'Tüm alanlar zorunludur.'}</p>
+    <p class="note">${x ? 'Buradaki değişiklikler kalıcıdır.' : `${day ? WEEKDAYS[day.weekday] + ' · ' + esc(day.title) + '. ' : ''}Dinlenme boş kalırsa 90 sn, artış boş kalırsa 2,5 kg olur.`}</p>
     <label>Hareket ismi<input id="n" maxlength="60" value="${val(x && x.name)}" placeholder="Örn. Shoulder Press"></label>
     <div class="two"><label>Set sayısı<input id="s" inputmode="numeric" value="${val(x && x.sets)}" placeholder="3"></label>
     <label>Tekrar / süre<input id="r" value="${val(x && range(x.repMin, x.repMax))}" placeholder="8-10"></label></div>
-    <label>Tekrar türü<select id="u"><option value="tekrar">Tekrar</option><option value="sn"${x && x.unit === 'sn' ? ' selected' : ''}>Saniye (plank gibi)</option></select></label>
+    <div class="lbl">Tekrar türü</div>${opts('u', [['tekrar', 'Tekrar'], ['sn', 'Saniye (plank gibi)']], x ? x.unit : 'tekrar')}
     <div class="two"><label>Dinlenme (saniye)<input id="d" value="${val(x && range(x.rest, x.restMax))}" placeholder="90 veya 120-180"></label>
     <label>Ok başına artış (kg)<input id="k" inputmode="decimal" value="${x ? num(x.step) : ''}" placeholder="2,5 veya 5"></label></div>
-    <label>Zorunluluk<select id="o"><option value="0">Programda zorunlu</option><option value="1"${x && x.optional ? ' selected' : ''}>İsteğe bağlı</option></select></label>
-    <div class="err" id="err"></div><button class="btn main">Kaydet</button><button type="button" class="btn" data-a="close">Vazgeç</button>
+    <div class="lbl">Zorunluluk</div>${opts('o', [['0', 'Zorunlu'], ['1', 'İsteğe bağlı']], x && x.optional ? '1' : '0')}
+    <div class="err" id="err"></div><button class="btn main">Kaydet</button>
+    ${x ? '' : '<button type="button" class="btn" id="more">Kaydet ve yeni ekle</button>'}
+    <button type="button" class="btn" data-a="close">Vazgeç</button>
     ${x ? `<button type="button" class="btn danger" data-a="delEx" data-id="${id}">Hareketi sil</button>` : ''}</form>`);
-  $('#f').onsubmit = e => {
-    e.preventDefault();
+  if (!x) $('#n').focus();
+  const submit = again => {
     const parse = t => { const m = t.trim().match(/^(\d{1,4})(?:\s*[-–]\s*(\d{1,4}))?$/); if (!m) return null; const a = +m[1], b = m[2] ? +m[2] : a; return a > 0 && b >= a ? [a, b] : null; };
-    const name = $('#n').value.trim(), sets = Number($('#s').value.trim()), reps = parse($('#r').value), rest = parse($('#d').value), step = Number($('#k').value.trim().replace(',', '.'));
+    const restT = $('#d').value.trim(), stepT = $('#k').value.trim();
+    const name = $('#n').value.trim(), sets = Number($('#s').value.trim()), reps = parse($('#r').value), rest = restT ? parse(restT) : [90, 90], step = stepT ? Number(stepT.replace(',', '.')) : 2.5;
     const err = !name ? 'Hareket ismini yaz.' : !(Number.isInteger(sets) && sets > 0 && sets < 100) ? 'Set sayısını yaz (örn. 3).' : !reps ? 'Tekrarı yaz (örn. 12 veya 8-10).' :
       !rest ? 'Dinlenmeyi saniye olarak yaz (örn. 90).' : !(step > 0 && step <= 100) ? 'Artış miktarını yaz (örn. 2,5).' : '';
     if (err) { $('#err').textContent = err; return; }
     const nid = id || uid();
-    S.ex[nid] = {id: nid, name, sets, repMin: reps[0], repMax: reps[1], rest: rest[0], restMax: rest[1], step, unit: $('#u').value, optional: $('#o').value === '1'};
-    if (!id) S.program.days.find(d => d.id === dayId).ex.push(nid);
-    save(); closeModal(); renderAll();
+    S.ex[nid] = {id: nid, name, sets, repMin: reps[0], repMax: reps[1], rest: rest[0], restMax: rest[1], step, unit: $('#u').dataset.v, optional: $('#o').dataset.v === '1'};
+    if (!id) findDay(dayId).ex.push(nid);
+    save(); renderAll();
+    if (again) { exerciseModal(null, dayId); toast(`${name} eklendi`); } else closeModal();
   };
+  $('#f').onsubmit = e => { e.preventDefault(); submit(false); };
+  if ($('#more')) $('#more').onclick = () => submit(true);
 }
 function moveExercise(id, dayId, index) {
-  const to = S.program.days.find(d => d.id === dayId);
-  if (!to) return;
-  S.program.days.forEach(d => d.ex = d.ex.filter(e => e !== id));
+  const to = findDay(dayId);
+  if (!to || !S.ex[id]) return;   // veri bu arada değiştiyse (ör. buluttan güncellendi) taşıma yapılmaz
+  allDays().forEach(d => d.ex = d.ex.filter(e => e !== id));
   to.ex.splice(Math.max(0, Math.min(index, to.ex.length)), 0, id);
   save();
 }
 
-/* ---------- Program tasarlama ---------- */
+/* ---------- Oluştur sayfası: program listesi ve program detayı ---------- */
+let editId = null;
+const openDays = new Set();
+const GRIP = '<svg class="grip" viewBox="0 0 24 24"><path d="M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01" stroke-width="3"/></svg>';
+const GEAR = '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>';
+const CHECK = '<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+const CHEVRON = '<svg class="chev" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg>';
+const progStats = p => {
+  const n = p.days.reduce((s, d) => s + d.ex.length, 0);
+  return p.days.length ? `${p.days.length} gün · ${n} hareket · ${p.days.map(d => WD_SHORT[d.weekday]).join(', ')}` : 'Henüz gün eklenmedi';
+};
 function renderDesign() {
-  const used = S.program.days.map(d => d.weekday);
-  $('#p-design').innerHTML = `<h2>Program Tasarla</h2>
-  <div class="box"><label>Program adı<input id="progName" maxlength="40" value="${esc(S.program.name)}"></label>
-    <button class="btn" data-a="newProg">Boş program oluştur</button><button class="btn" data-a="defProg">Upper Lower programını geri yükle</button></div>
-  ${S.program.days.map(d => `<div class="box"><div class="row"><div class="title"><b>${WEEKDAYS[d.weekday]}</b><small class="note">${esc(d.title)}</small></div>
-      <button class="icon" data-a="editDay" data-day="${d.id}" aria-label="Günü düzenle">${PENCIL}</button></div>
-    ${d.ex.map((id, i) => { const x = S.ex[id]; return `<div class="exrow"><div class="title"><b>${esc(x.name)}</b><small>${x.sets}×${repText(x)} · ${CLOCK}${restText(x)} · ±${num(x.step)} kg</small></div>
-      <button class="icon" data-a="up" data-day="${d.id}" data-i="${i}" aria-label="Yukarı taşı">${ARROW_UP}</button>
-      <button class="icon" data-a="down" data-day="${d.id}" data-i="${i}" aria-label="Aşağı taşı">${ARROW_DOWN}</button>
-      <button class="icon" data-a="edit" data-id="${id}" aria-label="Düzenle">${PENCIL}</button></div>`; }).join('')}
-    <button class="btn main" data-a="addEx" data-day="${d.id}">+ Hareket ekle</button></div>`).join('')}
-  ${used.length < 7 ? '<button class="btn main" data-a="addDay">+ Gün ekle</button>' : ''}`;
-  $('#progName').onchange = e => { S.program.name = e.target.value.trim() || 'Programım'; save(); renderTrain(); };
+  const body = $('#designBody'), p = S.programs.find(x => x.id === editId);
+  if (!p) editId = null;
+  $('#fab').hidden = !!p || !S.programs.length;
+  if (!p) {
+    body.innerHTML = `<h2>Programlarım</h2>` + (S.programs.length
+      ? `<p class="sec">Programların</p>` + S.programs.map(x => { const on = x.id === S.active; return `<div class="prog${on ? ' on' : ''}" data-a="openProg" data-p="${x.id}">
+          <button class="radio${on ? ' on' : ''}" data-a="useProg" data-p="${x.id}" aria-label="${on ? 'Kullanılıyor' : 'Bu programı kullan'}">${on ? CHECK : ''}</button>
+          <div class="title"><b>${esc(x.name)}</b><small>${on ? '<span class="okText">Kullanılıyor</span> · ' : ''}${progStats(x)}</small></div>${CHEVRON}</div>`; }).join('') +
+        (S.programs.length > 1 ? '<p class="note hint">Kullanmak istediğin programın yanındaki daireye dokun. Antrenman sayfasında o program görünür.</p>' : '')
+      : `<div class="blank big"><svg viewBox="0 0 24 24"><path d="M3 9v6M6 6v12M18 6v12M21 9v6M6 12h12"/></svg><b>Henüz programın yok</b>
+          <p>Kendi programını adım adım oluştur ya da kopyaladığın bir programı yapıştır.</p><button class="btn main" data-a="create">Program Oluştur</button></div>`);
+    return;
+  }
+  const used = p.days.map(d => d.weekday), active = p.id === S.active;
+  body.innerHTML = `<button class="back" data-a="backList"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>Programlar</button>
+  <div class="progHead"><button class="progName" data-a="renameProg" data-p="${p.id}" aria-label="Program adını değiştir"><span>${esc(p.name)}</span>${PENCIL}</button>
+    ${active ? `<span class="tick" title="Antrenman sayfasında bu program kullanılıyor">${CHECK}</span>` : `<button class="useBtn" data-a="useProg" data-p="${p.id}">Kullan</button>`}</div>
+  ${p.days.length ? '' : `<div class="blank"><b>Antrenman günlerini seç</b><p>Önce hangi günler antrenman yapacağını seç, sonra her güne hareketlerini ekle.</p>
+    <button class="btn main" data-a="pickDays" data-p="${p.id}">Günleri seç</button></div>`}
+  ${p.days.length ? '<p class="note hint">Güne dokunarak aç. Hareketi basılı tutup sürükleyerek taşı. Günü basılı tutup başka bir günün üstüne bırakırsan iki gün yer değiştirir.</p>' : ''}
+  ${p.days.map(d => `<div class="box dayBox${openDays.has(d.id) ? ' open' : ''}" data-day="${d.id}">
+    <div class="row dayHead" data-a="toggleDay" data-day="${d.id}"><div class="title"><b>${WEEKDAYS[d.weekday]}</b><small class="note">${esc(d.title)} · ${d.ex.length} hareket</small></div>
+      <button class="icon" data-a="daySet" data-day="${d.id}" aria-label="Gün ayarları">${GEAR}</button>${CHEVRON}</div>
+    <div class="dayBody">${d.ex.map(id => { const x = S.ex[id]; return `<div class="exrow" data-id="${id}">${GRIP}<div class="title"><b>${esc(x.name)}</b><small>${x.sets}×${repText(x)} · ${CLOCK}${restText(x)} · ±${num(x.step)} kg</small></div>
+      <button class="icon" data-a="edit" data-id="${id}" aria-label="Düzenle">${PENCIL}</button></div>`; }).join('') || '<p class="note empty-day">Bu güne henüz hareket eklenmedi.</p>'}
+    <button class="btn main" data-a="addEx" data-day="${d.id}">+ Hareket ekle</button></div></div>`).join('')}
+  <div class="btnRow">${p.days.length && used.length < 7 ? `<button class="btn" data-a="addDay" data-p="${p.id}">+ Gün ekle</button>` : ''}
+  <button class="btn danger" data-a="delProg" data-p="${p.id}">Programı sil</button></div>`;
 }
-function dayModal(dayId) {
-  const d = S.program.days.find(x => x.id === dayId);
-  const used = S.program.days.filter(x => x !== d).map(x => x.weekday);
+function renameModal(p) {
+  openModal(`<form id="f" novalidate><h3>Program adı</h3><label>Yeni ad<input id="pn" maxlength="40" value="${esc(p.name)}"></label>
+    <div class="err" id="err"></div><button class="btn main">Kaydet</button><button type="button" class="btn" data-a="close">Vazgeç</button></form>`);
+  $('#pn').focus(); $('#pn').select();
+  $('#f').onsubmit = e => {
+    e.preventDefault();
+    const name = $('#pn').value.trim();
+    if (!name) { $('#err').textContent = 'Programa bir ad ver.'; return; }
+    p.name = name; save(); closeModal(); renderAll();
+  };
+}
+/* Gün ayarları: ad değiştirme, başka güne taşıma (o gün doluysa iki gün yer değiştirir), silme.
+   Hareketler ve kayıtlar günle birlikte taşınır. */
+function daySettings(dayId) {
+  const d = findDay(dayId), p = progOfDay(dayId);
+  const owner = w => p.days.find(x => x.weekday === w && x !== d);
+  const label = w => { const o = owner(w); return WEEKDAYS[w] + (o ? `<small>↔ ${esc(o.title)}</small>` : ''); };
+  openModal(`<form id="f" novalidate><h3>${WEEKDAYS[d.weekday]} ayarları</h3>
+    <label>Antrenman adı<input id="t" maxlength="40" value="${esc(d.title)}"></label>
+    <div class="lbl">Günü taşı</div><p class="note" style="margin-top:0">Hareketleriyle birlikte başka bir güne taşı. Seçtiğin gün doluysa iki gün yer değiştirir.</p>
+    ${opts('w', [1, 2, 3, 4, 5, 6, 7].map(w => [w, label(w)]), d.weekday, 'grid days')}
+    <div class="err" id="err"></div><button class="btn main">Kaydet</button><button type="button" class="btn" data-a="close">Vazgeç</button>
+    <button type="button" class="btn danger" data-a="delDay" data-day="${d.id}">Günü sil</button></form>`);
+  $('#f').onsubmit = e => {
+    e.preventDefault();
+    const title = $('#t').value.trim(), w = +$('#w').dataset.v, from = d.weekday;
+    if (!title) { $('#err').textContent = 'Antrenman adını yaz.'; return; }
+    d.title = title;
+    let msg = '';
+    if (w !== from) {
+      const o = owner(w);
+      if (o) { o.weekday = from; msg = `${WEEKDAYS[from]} ve ${WEEKDAYS[w]} yer değiştirdi`; } else msg = `${WEEKDAYS[from]} → ${WEEKDAYS[w]} taşındı`;
+      d.weekday = w;
+      p.days.sort((a, b) => a.weekday - b.weekday);
+    }
+    save(); closeModal(); renderAll();
+    if (msg) toast(msg);
+  };
+}
+function openProgram(id) { editId = id; renderDesign(); showPage(1); $('#designBody').scrollTop = 0; }
+/* Yeni programı yalnızca kullanılan bir program yoksa otomatik kullanıma alır */
+function addProgram(p) {
+  S.programs.push(p);
+  if (!prog().id) { S.active = p.id; dayIdx = startDay(); }
+  save(); renderAll(); openProgram(p.id);
+}
+function createModal() {
+  openModal(`<h3>Program oluştur</h3><p class="note">Nasıl oluşturmak istersin?</p>
+    <button class="choice" data-a="paste"><svg viewBox="0 0 24 24"><rect x="6" y="4" width="12" height="17" rx="2"/><path d="M9 4V3h6v1M9 10h6M9 14h6M9 18h3"/></svg>
+      <div><b>Yapıştır</b><small>Kopyaladığın programı yapıştır, günler ve hareketler otomatik anlaşılır.</small></div></button>
+    <button class="choice" data-a="selfCreate"><svg viewBox="0 0 24 24"><path d="M4 20l4-1L20 7l-3-3L5 16zM14 7l3 3"/></svg>
+      <div><b>Kendin oluştur</b><small>Programa ad ver, günleri seç, her güne hareketlerini ekle.</small></div></button>
+    <button class="btn" data-a="close">Vazgeç</button>`);
+}
+function nameModal() {
+  openModal(`<form id="f" novalidate><h3>Programın adı</h3><p class="note">Adım 1 / 3 · Sonra günleri seçip hareketleri ekleyeceksin.</p>
+    <label>Program adı<input id="pn" maxlength="40" placeholder="Örn. Upper Lower"></label>
+    <div class="err" id="err"></div><button class="btn main">Devam</button><button type="button" class="btn" data-a="close">Vazgeç</button></form>`);
+  $('#pn').focus();
+  $('#f').onsubmit = e => {
+    e.preventDefault();
+    const name = $('#pn').value.trim();
+    if (!name) { $('#err').textContent = 'Programa bir ad ver.'; return; }
+    const p = {id: uid(), name, days: []};
+    closeModal(); addProgram(p); daysModal(p.id);
+  };
+}
+/* Birden fazla gün seçilir; her güne istenirse ad verilir */
+function daysModal(progId) {
+  const p = S.programs.find(x => x.id === progId), used = p.days.map(d => d.weekday);
+  openModal(`<form id="f" novalidate><h3>Antrenman günleri</h3><p class="note">${p.days.length ? '' : 'Adım 2 / 3 · '}Hangi günler antrenman yapacaksın? Seç ve istersen her güne bir ad ver.</p>
+    <div class="picks">${[1, 2, 3, 4, 5, 6, 7].filter(w => !used.includes(w)).map(w => `<div class="pick" data-w="${w}"><button type="button" class="pickBtn">${WEEKDAYS[w]}</button>
+      <input class="pickName" maxlength="40" placeholder="Ad, örn. Push (isteğe bağlı)" hidden></div>`).join('')}</div>
+    <div class="err" id="err"></div><button class="btn main">Devam</button><button type="button" class="btn" data-a="close">Vazgeç</button></form>`);
+  document.querySelectorAll('.pickBtn').forEach(b => b.onclick = () => {
+    const row = b.parentElement, on = row.classList.toggle('on');
+    row.querySelector('input').hidden = !on;
+    if (on) row.querySelector('input').focus();
+  });
+  $('#f').onsubmit = e => {
+    e.preventDefault();
+    const rows = [...document.querySelectorAll('.pick.on')];
+    if (!rows.length) { $('#err').textContent = 'En az bir gün seç.'; return; }
+    rows.forEach(r => p.days.push({id: uid(), weekday: +r.dataset.w, title: r.querySelector('input').value.trim() || 'Antrenman', ex: []}));
+    p.days.sort((a, b) => a.weekday - b.weekday);
+    save(); closeModal(); renderAll();
+    toast('Şimdi her güne hareketlerini ekle');
+  };
+}
+function dayModal(dayId, progId) {
+  const d = dayId ? findDay(dayId) : null, p = d ? progOfDay(dayId) : S.programs.find(x => x.id === progId);
+  const used = p.days.filter(x => x !== d).map(x => x.weekday);
+  const free = [1, 2, 3, 4, 5, 6, 7].filter(i => !used.includes(i));
   openModal(`<form id="f" novalidate><h3>${d ? 'Günü düzenle' : 'Yeni gün'}</h3>
-    <label>Gün<select id="w">${WEEKDAYS.map((n, i) => i && !used.includes(i) ? `<option value="${i}"${d && d.weekday === i ? ' selected' : ''}>${n}</option>` : '').join('')}</select></label>
+    <div class="lbl">Gün</div>${opts('w', free.map(i => [i, WEEKDAYS[i]]), d ? d.weekday : free[0], 'grid')}
     <label>Antrenman adı<input id="t" maxlength="40" value="${d ? esc(d.title) : ''}" placeholder="Örn. Push"></label>
     <div class="err" id="err"></div><button class="btn main">Kaydet</button><button type="button" class="btn" data-a="close">Vazgeç</button>
     ${d ? `<button type="button" class="btn danger" data-a="delDay" data-day="${d.id}">Günü sil</button>` : ''}</form>`);
   $('#f').onsubmit = e => {
     e.preventDefault();
-    const title = $('#t').value.trim(), weekday = +$('#w').value;
+    const title = $('#t').value.trim(), weekday = +$('#w').dataset.v;
     if (!title) { $('#err').textContent = 'Antrenman adını yaz.'; return; }
-    if (d) Object.assign(d, {title, weekday}); else S.program.days.push({id: uid(), weekday, title, ex: []});
-    S.program.days.sort((a, b) => a.weekday - b.weekday);
+    if (d) Object.assign(d, {title, weekday}); else p.days.push({id: uid(), weekday, title, ex: []});
+    p.days.sort((a, b) => a.weekday - b.weekday);
     save(); closeModal(); renderAll();
   };
 }
 
-/* ---------- Kişisel bilgiler ---------- */
-function calories(p) {
-  const bmr = 10 * p.weight + 6.25 * p.height - 5 * p.age + (p.sex === 'e' ? 5 : -161);
-  const factor = Math.min(1.9, p.job + p.train);
-  const need = bmr * factor;
-  const adult = p.age >= 18;
-  const target = adult ? Math.max(bmr, need + p.goal) : need;
-  const r = n => Math.round(n / 10) * 10;
-  return {bmr: r(bmr), need: r(need), target: r(target), adult};
-}
-function renderProfile() {
-  const p = S.profile || {}, r = S.profile ? calories(S.profile) : null, st = S.settings;
-  const sel = (id, label, key, opts) => `<label>${label}<select id="${id}"><option value="">Seç…</option>${opts.map(([v, t]) => `<option value="${v}"${p[key] === v ? ' selected' : ''}>${t}</option>`).join('')}</select></label>`;
-  $('#p-profile').innerHTML = `<h2>Kişisel Bilgiler</h2>
-  ${r ? `<div class="box kcal"><span>Günlük alman gereken kalori</span><strong>${r.target}</strong><span>kcal / gün</span>
-    <p class="note">Bazal metabolizma: ${r.bmr} kcal · Kilo koruma: ${r.need} kcal</p>
-    <p class="note">${r.adult ? 'Bu bir tahmindir (Mifflin-St Jeor formülü). Sağlık durumun varsa diyetisyen veya doktora danış.' : '18 yaş altında yalnızca kilo koruma tahmini gösterilir. Beslenme hedefi için doktor veya diyetisyene danış.'}</p></div>` : ''}
-  <form class="box" id="pf" novalidate><h3>Kalori testi</h3>
-    <div class="two"><label>Kilo (kg)<input id="pw" inputmode="decimal" value="${p.weight ? num(p.weight) : ''}"></label>
-    <label>Yaş<input id="pa" inputmode="numeric" value="${p.age || ''}"></label></div>
-    <div class="two"><label>Boy (cm)<input id="ph" inputmode="numeric" value="${p.height || ''}"></label>
-    ${sel('ps', 'Cinsiyet', 'sex', [['e', 'Erkek'], ['k', 'Kadın']])}</div>
-    ${sel('pj', '1) Gün içinde ne kadar hareketlisin?', 'job', [[1.2, 'Çoğunlukla oturuyorum'], [1.35, 'Sık sık ayaktayım / yürüyorum'], [1.5, 'Bedensel iş yapıyorum']])}
-    ${sel('pt', '2) Haftada kaç gün antrenman yapıyorsun?', 'train', [[0, 'Hiç'], [0.1, '1-2 gün'], [0.2, '3-4 gün'], [0.3, '5 gün ve üzeri']])}
-    ${sel('pg', '3) Hedefin ne?', 'goal', [[-400, 'Kilo vermek'], [0, 'Kilomu korumak'], [300, 'Kilo / kas almak']])}
-    <div class="err" id="perr"></div><button class="btn main">Hesapla ve kaydet</button></form>
-  <div class="box"><h3>Tema</h3><div class="themes">${[['kirmizi', 'Kırmızı', '#ff4d57'], ['gri', 'Siyah-Gri', '#9aa0a6'], ['mavi', 'Mavi', '#4ea1ff']].map(([k, n, c]) =>
-    `<button data-a="theme" data-t="${k}" class="${st.theme === k ? 'on' : ''}"><i style="background:${c}"></i>${n}</button>`).join('')}</div></div>
-  <div class="box"><h3>Yedekleme</h3><p class="note">Veriler yalnızca bu cihazda durur. Uygulamayı silersen kaybolmaması için ara ara yedek al.</p>
-    <button class="btn" data-a="export">Yedeği dosyaya kaydet</button><button class="btn" data-a="import">Yedekten geri yükle</button><input type="file" id="file" accept=".json,application/json" hidden></div>`;
-  $('#pf').onsubmit = e => {
-    e.preventDefault();
-    const n = i => Number($(i).value.trim().replace(',', '.'));
-    const weight = n('#pw'), age = n('#pa'), height = n('#ph');
-    if (!(weight >= 30 && weight <= 300) || !(age >= 12 && age <= 100) || !(height >= 120 && height <= 230) || ['#ps', '#pj', '#pt', '#pg'].some(i => $(i).value === '')) {
-      $('#perr').textContent = 'Tüm alanları doldur (kilo 30-300, yaş 12-100, boy 120-230).'; return;
-    }
-    S.profile = {weight, age, height, sex: $('#ps').value, job: n('#pj'), train: n('#pt'), goal: n('#pg')};
-    save(); renderProfile(); $('#p-profile').scrollTop = 0; toast('Kaydedildi');
-  };
-  $('#file').onchange = e => { const f = e.target.files[0]; if (f) f.text().then(window.onImport); e.target.value = ''; };
-}
+/* Kişisel sayfası profile.js dosyasındadır */
 window.onImport = raw => {
   let s = null;
-  try { s = JSON.parse(raw); } catch (e) {}
+  try { s = migrate(JSON.parse(raw)); } catch (e) {}
   if (!validState(s)) { toast('Bu dosya geçerli bir yedek değil.'); return; }
-  ask('Yedeği geri yükle', 'Şu anki tüm veriler yedekteki verilerle değiştirilecek.', 'Geri yükle', () => { S = s; flushDrafts(); save(); applyTheme(); dayIdx = startDay(); renderAll(); toast('Yedek yüklendi'); });
+  ask('Yedeği geri yükle', 'Şu anki tüm veriler yedekteki verilerle değiştirilecek.', 'Geri yükle', () => { S = s; editId = null; flushDrafts(); save(); applyTheme(); dayIdx = startDay(); renderAll(); toast('Yedek yüklendi'); });
 };
 window.onNativeMessage = toast;
+/* Android yalnızca #RRGGBB kabul eder; #abc gibi kısa yazımlar genişletilir */
+const hex6 = c => /^#[0-9a-f]{3}$/i.test(c) ? '#' + c.slice(1).split('').map(x => x + x).join('') : c;
 function applyTheme() {
-  document.body.dataset.theme = S.settings.theme;
   const css = getComputedStyle(document.body);
-  if (native) native.setBars(css.getPropertyValue('--bg').trim(), css.getPropertyValue('--panel').trim());
+  try { if (native) native.setBars(hex6(css.getPropertyValue('--bg').trim()), hex6(css.getPropertyValue('--panel').trim())); } catch (e) {}
 }
 
 /* ---------- Dinlenme sayacı ---------- */
@@ -376,11 +488,32 @@ function stopRest() { clearInterval(restInt); $('#timer').hidden = true; }
 /* ---------- Tıklamalar ---------- */
 document.addEventListener('click', e => {
   if (e.target.closest('#timer')) return stopRest();
+  const o = e.target.closest('.opts button');
+  if (o) { const g = o.parentElement; g.dataset.v = o.dataset.v; [...g.children].forEach(c => c.classList.toggle('on', c === o)); return; }
   const b = e.target.closest('[data-a]');
   if (!b) return;
   const {a, id, f} = b.dataset;
-  const day = S.program.days.find(d => d.id === b.dataset.day);
+  const day = b.dataset.day ? findDay(b.dataset.day) : null;
+  const pr = b.dataset.p ? S.programs.find(x => x.id === b.dataset.p) : null;
   if (a === 'close') closeModal();
+  else if (a === 'create') createModal();
+  else if (a === 'selfCreate') nameModal();
+  else if (a === 'openProg' && pr) openProgram(pr.id);
+  else if (a === 'backList') { editId = null; renderDesign(); $('#designBody').scrollTop = 0; }
+  else if (a === 'pickDays' && pr) daysModal(pr.id);
+  else if (a === 'renameProg' && pr) renameModal(pr);
+  else if (a === 'daySet' && day) daySettings(day.id);
+  else if (a === 'toggleDay' && day) {
+    if (openDays.has(day.id)) openDays.delete(day.id); else openDays.add(day.id);
+    document.querySelector(`.dayBox[data-day="${day.id}"]`)?.classList.toggle('open', openDays.has(day.id));
+  }
+  else if (a === 'useProg' && pr) { S.active = pr.id; dayIdx = startDay(); save(); renderAll(); toast('Antrenman sayfasında artık bu program var'); }
+  else if (a === 'delProg' && pr) ask('Programı sil', `“${pr.name}”, günleri, hareketleri ve kayıtları silinecek.`, 'Sil', () => {
+    deleteExercises(pr.days.flatMap(d => d.ex));
+    S.programs = S.programs.filter(x => x !== pr);
+    if (S.active === pr.id) { S.active = S.programs.length ? S.programs[0].id : null; dayIdx = startDay(); }
+    editId = null; save(); renderAll(); toast('Program silindi');
+  });
   else if (a === 'inc' || a === 'dec') {
     const c = current(id), step = f === 'kg' ? S.ex[id].step : f === 'reps' && S.ex[id].unit === 'sn' ? 5 : 1;
     setToday(id, f, Math.max(0, Math.round(((c[f] || 0) + (a === 'inc' ? step : -step)) * 100) / 100));
@@ -391,23 +524,18 @@ document.addEventListener('click', e => {
   else if (a === 'edit') exerciseModal(id);
   else if (a === 'addEx') exerciseModal(null, day.id);
   else if (a === 'delEx') ask('Hareketi sil', `“${S.ex[id].name}” ve geçmiş kayıtları silinecek.`, 'Sil', () => {
-    S.program.days.forEach(d => d.ex = d.ex.filter(x => x !== id));
-    delete S.ex[id]; delete S.drafts[id]; delete S.history[id]; save(); renderAll();
+    allDays().forEach(d => d.ex = d.ex.filter(x => x !== id));
+    deleteExercises([id]); save(); closeModal(); renderAll();
   });
-  else if (a === 'up' || a === 'down') { const i = +b.dataset.i; moveExercise(day.ex[i], day.id, i + (a === 'up' ? -1 : 1)); renderAll();
-    const j = Math.max(0, Math.min(i + (a === 'up' ? -1 : 1), day.ex.length - 1));
-    document.querySelector(`#p-design [data-a=${a}][data-day="${day.id}"][data-i="${j}"]`)?.classList.add('flash'); }
-  else if (a === 'addDay') dayModal();
+  else if (a === 'addDay' && pr) dayModal(null, pr.id);
   else if (a === 'editDay') dayModal(day.id);
   else if (a === 'delDay') ask('Günü sil', 'Bu gün, içindeki hareketler ve kayıtları silinecek.', 'Sil', () => {
-    day.ex.forEach(x => { delete S.ex[x]; delete S.drafts[x]; delete S.history[x]; });
-    S.program.days = S.program.days.filter(d => d !== day); save(); renderAll();
-  });
-  else if (a === 'newProg' || a === 'defProg') ask('Programı değiştir', 'Mevcut program ve tüm antrenman kayıtları silinecek.', 'Devam et', () => {
-    Object.assign(S, a === 'newProg' ? {program: {name: 'Programım', days: []}, ex: {}} : defaultProgram(), {drafts: {}, history: {}});
-    dayIdx = 0; save(); renderAll();
+    const p = progOfDay(day.id);
+    deleteExercises(day.ex);
+    p.days = p.days.filter(d => d !== day); save(); renderAll();
   });
   else if (a === 'entry') entryModal(id, b.dataset.w);
+  else if (a === 'weeks') { S.settings.weeks = +b.dataset.n; save(); renderHistory(); }
   else if (a === 'delEntry') { delete S.history[id][b.dataset.k]; save(); renderTrain(); entryModal(id, b.dataset.w); }
   else if (a === 'theme') { S.settings.theme = b.dataset.t; save(); applyTheme(); renderProfile(); }
   else if (a === 'export') {
@@ -417,7 +545,7 @@ document.addEventListener('click', e => {
   }
   else if (a === 'import') { if (native) native.importData(); else $('#file').click(); }
 });
-document.addEventListener('contextmenu', e => { if (e.target.tagName !== 'INPUT') e.preventDefault(); });
+document.addEventListener('contextmenu', e => { if (e.target.tagName !== 'INPUT' && e.target.tagName !== 'TEXTAREA') e.preventDefault(); });
 
 function renderAll() { renderTrain(); renderDesign(); renderProfile(); }
 function refresh() {

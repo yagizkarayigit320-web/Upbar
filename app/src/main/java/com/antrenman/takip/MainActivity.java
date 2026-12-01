@@ -1,6 +1,8 @@
 package com.antrenman.takip;
 
 import android.app.Activity;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Intent;
 import android.graphics.Color;
 import android.net.Uri;
@@ -29,10 +31,14 @@ public class MainActivity extends Activity {
     private static final String PENDING = "pendingExport";
 
     private WebView web;
+    private GoogleDrive drive;
+    private HealthSteps health;
 
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        drive = new GoogleDrive(this);
+        health = new HealthSteps(this);
         web = new WebView(this);
         web.setBackgroundColor(Color.parseColor("#15171a"));
         WebSettings s = web.getSettings();
@@ -41,7 +47,8 @@ public class MainActivity extends Activity {
         s.setTextZoom(100);
         web.setWebViewClient(new WebViewClient());
         web.addJavascriptInterface(new Bridge(), "Android");
-        web.setOnLongClickListener(v -> true);
+        /* Basılı tutma yalnızca yazı alanlarında çalışır (yapıştır menüsü için); diğer yerlerde engellenir */
+        web.setOnLongClickListener(v -> web.getHitTestResult().getType() != WebView.HitTestResult.EDIT_TEXT_TYPE);
         web.setHapticFeedbackEnabled(false);
         setContentView(web);
         web.loadUrl("file:///android_asset/index.html");
@@ -51,6 +58,13 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         web.evaluateJavascript("window.onAppResume && window.onAppResume()", null);
+    }
+
+    /** Uygulamadan çıkarken bekleyen buluta yükleme hemen yapılır */
+    @Override
+    protected void onPause() {
+        super.onPause();
+        web.evaluateJavascript("window.onAppPause && window.onAppPause()", null);
     }
 
     @Override
@@ -84,9 +98,53 @@ public class MainActivity extends Activity {
         web.evaluateJavascript("window." + function + "(" + JSONObject.quote(argument) + ")", null);
     }
 
+    /** Arka plandan sayfaya sonuç gönderir: {ok, error, needSignIn, ...} */
+    private void reply(String function, boolean ok, String key, Object value, String error, boolean needSignIn) {
+        JSONObject r = new JSONObject();
+        try {
+            r.put("ok", ok);
+            if (key != null) r.put(key, value == null ? JSONObject.NULL : value);
+            if (error != null) r.put("error", error);
+            r.put("needSignIn", needSignIn);
+        } catch (org.json.JSONException ignored) {
+        }
+        String s = r.toString();
+        runOnUiThread(() -> call(function, s));
+    }
+
+    /** Erişim anahtarını alıp işi arka planda yapar; hata olursa sayfaya bildirir. */
+    private interface DriveJob {
+        void run(String token) throws Exception;
+    }
+
+    private void withDrive(boolean interactive, String function, DriveJob job) {
+        runOnUiThread(() -> drive.authorize(interactive, new GoogleDrive.Done() {
+            @Override
+            public void ok(String token) {
+                drive.io().execute(() -> {
+                    try {
+                        job.run(token);
+                    } catch (Exception e) {
+                        reply(function, false, null, null, e.getMessage() == null ? "Bağlantı hatası" : e.getMessage(), false);
+                    }
+                });
+            }
+
+            @Override
+            public void fail(String why, boolean needSignIn) {
+                reply(function, false, null, null, why, needSignIn);
+            }
+        }));
+    }
+
     @Override
     protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+        if (drive.onResult(request, result, data)) return;
+        if (request == HealthSteps.REQ_PERMISSION) {
+            web.evaluateJavascript("window.onStepsPermission && window.onStepsPermission()", null);
+            return;
+        }
         if (result != RESULT_OK || data == null || data.getData() == null) return;
         Uri uri = data.getData();
         try {
@@ -140,6 +198,79 @@ public class MainActivity extends Activity {
             }
         }
 
+        /* ---------- Google ile giriş ve bulut yedeği ---------- */
+
+        /** Giriş ekranını açar; sonuç window.onGoogle({ok, user: {email, picture}}) ile gelir. */
+        @JavascriptInterface
+        public void googleSignIn() {
+            withDrive(true, "onGoogle", token -> reply("onGoogle", true, "user", GoogleDrive.user(token), null, false));
+        }
+
+        /** Buluttaki yedeği okur (giriş ekranı açmadan); sonuç window.onCloudLoad({ok, data}) ile gelir. */
+        @JavascriptInterface
+        public void cloudLoad() {
+            withDrive(false, "onCloudLoad", token -> reply("onCloudLoad", true, "data", GoogleDrive.download(token), null, false));
+        }
+
+        /** Verileri buluta yazar; sonuç window.onCloudSave({ok}) ile gelir. */
+        @JavascriptInterface
+        public void cloudSave(String json) {
+            withDrive(false, "onCloudSave", token -> {
+                GoogleDrive.upload(token, json);
+                reply("onCloudSave", true, null, null, null, false);
+            });
+        }
+
+        /* ---------- Adımlar (Health Connect) ---------- */
+
+        /** Son 7 günün adımları; sonuç window.onSteps({status, days}) ile gelir. */
+        @JavascriptInterface
+        public void stepsLoad() {
+            runOnUiThread(() -> {
+                try {
+                    health.load(json -> call("onSteps", json));
+                } catch (Exception e) {
+                    call("onSteps", "{\"status\":\"error\",\"error\":\"Health Connect açılamadı\"}");
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void stepsPermission() {
+            runOnUiThread(() -> {
+                try {
+                    health.requestPermission();
+                } catch (Exception e) {
+                    call("onNativeMessage", "İzin ekranı açılamadı");
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void healthInstall() {
+            runOnUiThread(() -> {
+                try {
+                    health.openStore();
+                } catch (Exception e) {
+                    call("onNativeMessage", "Play Store açılamadı");
+                }
+            });
+        }
+
+        /** "Panodan yapıştır" butonu: panodaki yazıyı döndürür (yoksa boş). */
+        @JavascriptInterface
+        public String clipboard() {
+            try {
+                ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                ClipData clip = cm == null ? null : cm.getPrimaryClip();
+                if (clip == null || clip.getItemCount() == 0) return "";
+                CharSequence text = clip.getItemAt(0).coerceToText(MainActivity.this);
+                return text == null ? "" : text.toString();
+            } catch (Exception e) {
+                return "";
+            }
+        }
+
         @JavascriptInterface
         public void exportData(String name, String json) {
             runOnUiThread(() -> {
@@ -174,10 +305,14 @@ public class MainActivity extends Activity {
         @SuppressWarnings("deprecation")
         public void setBars(String top, String bottom) {
             runOnUiThread(() -> {
-                getWindow().setStatusBarColor(Color.parseColor(top));
-                getWindow().setNavigationBarColor(Color.parseColor(bottom));
-                getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_VISIBLE);
-                web.setBackgroundColor(Color.parseColor(top));
+                /* Geçersiz bir renk uygulamayı çökertmesin */
+                try {
+                    getWindow().setStatusBarColor(Color.parseColor(top));
+                    getWindow().setNavigationBarColor(Color.parseColor(bottom));
+                    getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_VISIBLE);
+                    web.setBackgroundColor(Color.parseColor(top));
+                } catch (Exception ignored) {
+                }
             });
         }
     }

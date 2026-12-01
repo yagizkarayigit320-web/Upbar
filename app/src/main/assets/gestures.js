@@ -13,15 +13,28 @@ $('#nav').addEventListener('click', e => { const b = e.target.closest('button');
 let swipe = null, drag = null, swallowClick = false;
 const LONG_PRESS = 400;
 
-document.addEventListener('touchstart', e => {
-  if (drag || e.touches.length > 1 || !$('#modal').hidden) return;
+/* Dokunma (telefon) ve fare (bilgisayardaki önizleme) aynı fonksiyonları kullanır */
+function begin(x, y, target) {
+  /* Önceki kaydırmadan kalan "tıklamayı yut" işareti her yeni dokunuşta sıfırlanır (pencere açık olsa bile) */
   swallowClick = false;
-  const t = e.touches[0], target = e.target;
-  if (!target.closest('#pager')) return;
-  const zone = target.closest('#dayView') ? 'day' : 'page';
-  swipe = {x: t.clientX, y: t.clientY, time: Date.now(), zone, axis: null, dx: 0, timer: 0, target};
+  if (drag || !$('#modal').hidden) return false;
+  if (!target.closest('#pager')) return false;
+  const strip = target.closest('.weeks.scrollx');
+  const zone = strip ? 'strip' : target.closest('#dayView') ? 'day' : 'page';
+  swipe = {x, y, time: Date.now(), zone, axis: null, dx: 0, timer: 0, target, strip};
+  if (strip) { cancelAnimationFrame(strip._fling); swipe.left = strip.scrollLeft; swipe.v = 0; swipe.lastX = x; swipe.lastT = Date.now(); }
   const card = target.closest('.card');
   if (card && !target.closest('button:not(.rest)')) swipe.timer = setTimeout(() => startDrag(card, swipe.x, swipe.y), LONG_PRESS);
+  const exrow = target.closest('#p-design .exrow[data-id]');
+  if (exrow && !target.closest('button')) swipe.timer = setTimeout(() => startDesignDrag(exrow, swipe.x, swipe.y), LONG_PRESS);
+  const dayHead = target.closest('#p-design .dayHead');
+  if (dayHead && !target.closest('button')) swipe.timer = setTimeout(() => startDayDrag(dayHead.closest('.dayBox'), swipe.x, swipe.y), LONG_PRESS);
+  return true;
+}
+document.addEventListener('touchstart', e => {
+  if (e.touches.length > 1) return;
+  const t = e.touches[0], target = e.target;
+  if (!begin(t.clientX, t.clientY, target)) return;
   /* Dinleyiciler dokunulan öğeye bağlanır; ekran yeniden çizilse bile olaylar gelir */
   target.addEventListener('touchmove', onMove, {passive: false});
   target.addEventListener('touchend', onEnd);
@@ -33,11 +46,27 @@ function detach(el) {
   el.removeEventListener('touchend', onEnd);
   el.removeEventListener('touchcancel', onCancel);
 }
-function onMove(e) {
-  const t = e.touches[0];
-  if (drag) { e.preventDefault(); drag.x = t.clientX; drag.y = t.clientY; updateDrag(); return; }
+function onMove(e) { const t = e.touches[0]; move(t.clientX, t.clientY, e); }
+function onEnd(e) { detach(e.currentTarget); finish(e); }
+function onCancel(e) { detach(e.currentTarget); cancel(); }
+
+/* Fare: yalnızca gerçek fare olayları (telefonda dokunma bunları tetiklemez) */
+document.addEventListener('pointerdown', e => {
+  if (e.pointerType !== 'mouse' || e.button !== 0 || !begin(e.clientX, e.clientY, e.target)) return;
+  window.addEventListener('pointermove', onMouseMove);
+  window.addEventListener('pointerup', onMouseUp);
+});
+function onMouseMove(e) { move(e.clientX, e.clientY, e); }
+function onMouseUp(e) {
+  window.removeEventListener('pointermove', onMouseMove);
+  window.removeEventListener('pointerup', onMouseUp);
+  finish(e);
+}
+
+function move(x, y, e) {
+  if (drag) { e.preventDefault(); drag.x = x; drag.y = y; updateDrag(); return; }
   if (!swipe) return;
-  const dx = t.clientX - swipe.x, dy = t.clientY - swipe.y;
+  const dx = x - swipe.x, dy = y - swipe.y;
   if (!swipe.axis) {
     if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return;
     clearTimeout(swipe.timer);
@@ -46,8 +75,16 @@ function onMove(e) {
   if (swipe.axis !== 'x') return;
   e.preventDefault();
   swipe.dx = dx;
+  if (swipe.zone === 'strip') {
+    /* Hafta şeridi: sayfa değil şerit kayar; bırakınca kayma hızına göre biraz devam eder */
+    const now = Date.now(), dt = Math.max(1, now - swipe.lastT);
+    swipe.v = .8 * ((x - swipe.lastX) / dt) + .2 * swipe.v;
+    swipe.lastX = x; swipe.lastT = now;
+    swipe.strip.scrollLeft = swipe.left - dx;
+    return;
+  }
   const isDay = swipe.zone === 'day';
-  const i = isDay ? dayIdx : page, last = isDay ? S.program.days.length - 1 : 2;
+  const i = isDay ? dayIdx : page, last = isDay ? prog().days.length - 1 : 2;
   const edge = (i <= 0 && dx > 0) || (i >= last && dx < 0);
   const el = $(isDay ? '#dayTrack' : '#pager');
   swipe.el = el;
@@ -59,13 +96,23 @@ function onMove(e) {
     s.frame = requestAnimationFrame(() => { s.frame = 0; if (swipe === s) s.el.style.transform = s.transform; });
   }
 }
-function onEnd(e) {
-  detach(e.currentTarget);
+function finish(e) {
   if (drag) { e.preventDefault(); swallowClick = true; endDrag(true); swipe = null; return; }
   if (!swipe) return;
   clearTimeout(swipe.timer);
   cancelAnimationFrame(swipe.frame);
-  if (swipe.axis === 'x') {
+  if (swipe.axis === 'x' && swipe.zone === 'strip') {
+    swallowClick = true;
+    const strip = swipe.strip;
+    let v = Date.now() - swipe.lastT < 80 ? swipe.v : 0;
+    const step = () => {
+      if (Math.abs(v) < .02) return;
+      strip.scrollLeft -= v * 16; v *= .94;
+      strip._fling = requestAnimationFrame(step);
+    };
+    step();
+  }
+  else if (swipe.axis === 'x') {
     swallowClick = true;
     const fast = Math.abs(swipe.dx) > 30 && Date.now() - swipe.time < 280;
     const move = fast || Math.abs(swipe.dx) > innerWidth * .22 ? (swipe.dx < 0 ? 1 : -1) : 0;
@@ -73,8 +120,7 @@ function onEnd(e) {
   }
   swipe = null;
 }
-function onCancel(e) {
-  detach(e.currentTarget);
+function cancel() {
   if (drag) endDrag(false);
   if (swipe) { clearTimeout(swipe.timer); cancelAnimationFrame(swipe.frame); if (swipe.axis === 'x') { showPage(page); showDay(dayIdx); } swipe = null; }
 }
@@ -93,18 +139,25 @@ function startDrag(card, x, y) {
   pane.insertBefore(ph, card);
   card.classList.add('dragging');
   const chips = $('#chips');
-  chips.innerHTML = S.program.days.map((d, i) => `<span data-i="${i}">${WEEKDAYS[d.weekday].slice(0, 3)}</span>`).join('');
+  chips.innerHTML = prog().days.map((d, i) => `<span data-i="${i}">${WD_SHORT[d.weekday]}</span>`).join('');
   chips.hidden = false;
   document.body.appendChild(ghost);
+  /* Sürükleme sırasında ekran kilitlenir: parmak titremesiyle başlamış bir kaydırma bile anında durur.
+     Kenara gelince kaydırmayı yalnızca autoScroll yapar (scrollTop, overflow:hidden iken de çalışır). */
+  const scroller = $('#p-train');
+  scroller.style.overflowY = 'hidden';
+  scroller.style.touchAction = 'none';
   drag = {id: card.dataset.id, card, ghost, ph, x, y, ox: x - r.left, oy: y - r.top, startY: y, edgeSince: 0, overChip: -1, chipSince: 0};
   window.dragActive = true;
-  if (navigator.vibrate) navigator.vibrate(35);
+  try { if (navigator.vibrate) navigator.vibrate(35); } catch (e) {}
   drag.loop = setInterval(updateDrag, 40);
   updateDrag();
 }
 function updateDrag() {
   if (!drag) return;
-  const {x, y, ghost, ph} = drag, now = Date.now(), n = S.program.days.length;
+  if (drag.design) return updateDesignDrag();
+  if (drag.dayDrag) return updateDayDrag();
+  const {x, y, ghost, ph} = drag, now = Date.now(), n = prog().days.length;
   ghost.style.left = (x - drag.ox) + 'px'; ghost.style.top = (y - drag.oy) + 'px';
   const chips = $('#chips');
   const chip = [...chips.children].find(c => { const r = c.getBoundingClientRect(); return x >= r.left && x <= r.right && y >= r.top - 14 && y <= r.bottom + 6; });
@@ -138,15 +191,20 @@ function autoScroll(scroller, chip) {
     scroller.scrollTop += Math.ceil(Math.min(1, (y - lower + zone) / zone) * 7);
 }
 function endDrag(drop) {
+  if (drag && drag.design) return endDesignDrag(drop);
+  if (drag && drag.dayDrag) return endDayDrag(drop);
   const d = drag; drag = null; window.dragActive = false;
   clearInterval(d.loop);
+  const scroller = $('#p-train');
+  scroller.style.overflowY = '';
+  scroller.style.touchAction = '';
   const inside = d.y <= $('#nav').getBoundingClientRect().top;
   if (drop && inside) {
-    const day = S.program.days[dayIdx];
+    const day = prog().days[dayIdx];
     let index = 0;
     if (d.overChip >= 0) index = day.ex.filter(e => e !== d.id).length;
     else for (let el = d.ph.previousElementSibling; el; el = el.previousElementSibling) if (el.matches('.card:not(.dragging)')) index++;
-    const target = d.overChip >= 0 ? S.program.days[d.overChip] : day;
+    const target = d.overChip >= 0 ? prog().days[d.overChip] : day;
     if (d.overChip >= 0 && d.overChip !== dayIdx) { dayIdx = d.overChip; index = target.ex.length; }
     moveExercise(d.id, target.id, index);
   }
@@ -155,9 +213,132 @@ function endDrag(drop) {
   if (drop && inside) $('#dayTrack').children[dayIdx]?.querySelector(`.card[data-id="${d.id}"]`)?.classList.add('pop-soft');
 }
 
+/* ---------- Oluştur sayfasında hareket sürükleme ----------
+   Hareket basılı tutulup sürüklenir; açık bir günün içinde istenen sıraya, kapalı bir günün üstünde
+   kısa süre bekletilirse o gün açılır ve oraya bırakılabilir. Sürüklerken sayfa kilitlenir, kenarda kendisi kayar. */
+const OPEN_DELAY = 450;
+function startDesignDrag(row, x, y) {
+  if (!row.isConnected) return;
+  const r = row.getBoundingClientRect();
+  const ghost = row.cloneNode(true);
+  ghost.classList.add('drag-ghost', 'exghost');
+  ghost.style.width = r.width + 'px';
+  const ph = document.createElement('div');
+  ph.className = 'exph'; ph.style.height = r.height + 'px';
+  row.parentElement.insertBefore(ph, row);
+  row.classList.add('dragging');
+  document.body.appendChild(ghost);
+  const scroller = $('#designBody');
+  scroller.style.overflowY = 'hidden';
+  scroller.style.touchAction = 'none';
+  drag = {design: true, id: row.dataset.id, row, ghost, ph, x, y, ox: x - r.left, oy: y - r.top, hover: null, hoverSince: 0};
+  window.dragActive = true;
+  try { if (navigator.vibrate) navigator.vibrate(35); } catch (e) {}
+  drag.loop = setInterval(updateDrag, 40);
+  updateDrag();
+}
+function updateDesignDrag() {
+  const {x, y, ghost, ph} = drag, now = Date.now();
+  ghost.style.left = (x - drag.ox) + 'px'; ghost.style.top = (y - drag.oy) + 'px';
+  const boxes = [...document.querySelectorAll('#designBody .dayBox')];
+  const box = boxes.find(b => { const r = b.getBoundingClientRect(); return y >= r.top && y <= r.bottom; });
+  if (box !== drag.hover) { drag.hover = box || null; drag.hoverSince = now; }
+  boxes.forEach(b => b.classList.toggle('dropTarget', b === box && !b.classList.contains('open')));
+  if (box) {
+    const body = box.querySelector('.dayBody'), add = body.querySelector('[data-a=addEx]');
+    if (!box.classList.contains('open')) {
+      /* Kapalı gün: bırakılırsa sonuna eklenir; biraz beklenirse açılır */
+      if (ph.parentElement !== body) body.insertBefore(ph, add);
+      if (now - drag.hoverSince > OPEN_DELAY) { box.classList.add('open'); openDays.add(box.dataset.day); }
+    } else {
+      const next = [...body.querySelectorAll('.exrow:not(.dragging)')].find(c => { const r = c.getBoundingClientRect(); return y < r.top + r.height / 2; });
+      const before = next || add;
+      if (ph.nextElementSibling !== before) body.insertBefore(ph, before);
+    }
+    body.querySelectorAll('.empty-day').forEach(e => e.hidden = true);
+  }
+  /* Ekranın üst/alt kenarında otomatik kaydırma */
+  const sc = $('#designBody'), top = sc.getBoundingClientRect().top, bottom = $('#nav').getBoundingClientRect().top, zone = 70;
+  if (y < top + zone) sc.scrollTop -= Math.ceil(Math.min(1, (top + zone - y) / zone) * 12);
+  else if (y > bottom - zone) sc.scrollTop += Math.ceil(Math.min(1, (y - bottom + zone) / zone) * 12);
+}
+function endDesignDrag(drop) {
+  const d = drag; drag = null; window.dragActive = false;
+  clearInterval(d.loop);
+  const sc = $('#designBody');
+  sc.style.overflowY = ''; sc.style.touchAction = '';
+  const box = d.ph.closest('.dayBox');
+  if (drop && box && d.y <= $('#nav').getBoundingClientRect().top) {
+    let index = 0;
+    for (let el = d.ph.previousElementSibling; el; el = el.previousElementSibling) if (el.matches('.exrow:not(.dragging)')) index++;
+    moveExercise(d.id, box.dataset.day, index);
+    openDays.add(box.dataset.day);
+  }
+  d.ghost.remove(); d.ph.remove();
+  const top = sc.scrollTop;
+  renderDesign(); renderTrain();
+  sc.scrollTop = top;
+  if (drop) document.querySelector(`#designBody .exrow[data-id="${d.id}"]`)?.classList.add('pop-soft');
+}
+
+/* ---------- Oluştur sayfasında gün sürükleme ----------
+   Gün başlığı basılı tutulup başka bir günün üstüne bırakılırsa iki gün yer değiştirir;
+   hareketler, antrenman adı ve kayıtlar kendi günüyle birlikte gider. */
+function designAutoScroll(y) {
+  const sc = $('#designBody'), top = sc.getBoundingClientRect().top, bottom = $('#nav').getBoundingClientRect().top, zone = 70;
+  if (y < top + zone) sc.scrollTop -= Math.ceil(Math.min(1, (top + zone - y) / zone) * 12);
+  else if (y > bottom - zone) sc.scrollTop += Math.ceil(Math.min(1, (y - bottom + zone) / zone) * 12);
+}
+function startDayDrag(box, x, y) {
+  if (!box || !box.isConnected) return;
+  const head = box.querySelector('.dayHead'), r = head.getBoundingClientRect();
+  const ghost = head.cloneNode(true);
+  ghost.classList.add('drag-ghost', 'dayGhost');
+  ghost.style.width = r.width + 'px';
+  document.body.appendChild(ghost);
+  box.classList.add('lifted');
+  const sc = $('#designBody');
+  sc.style.overflowY = 'hidden'; sc.style.touchAction = 'none';
+  drag = {dayDrag: true, id: box.dataset.day, box, ghost, x, y, ox: x - r.left, oy: y - r.top, target: null};
+  window.dragActive = true;
+  try { if (navigator.vibrate) navigator.vibrate(35); } catch (e) {}
+  drag.loop = setInterval(updateDrag, 40);
+  updateDrag();
+}
+function updateDayDrag() {
+  const {x, y, ghost, box} = drag;
+  ghost.style.left = (x - drag.ox) + 'px'; ghost.style.top = (y - drag.oy) + 'px';
+  const boxes = [...document.querySelectorAll('#designBody .dayBox')];
+  const over = boxes.find(b => { const r = b.getBoundingClientRect(); return b !== box && y >= r.top && y <= r.bottom; }) || null;
+  drag.target = over;
+  boxes.forEach(b => b.classList.toggle('swapTarget', b === over));
+  designAutoScroll(y);
+}
+function endDayDrag(drop) {
+  const d = drag; drag = null; window.dragActive = false;
+  clearInterval(d.loop);
+  const sc = $('#designBody');
+  sc.style.overflowY = ''; sc.style.touchAction = '';
+  d.ghost.remove();
+  document.querySelectorAll('#designBody .dayBox').forEach(b => b.classList.remove('lifted', 'swapTarget'));
+  if (!drop || !d.target) return;
+  const a = findDay(d.id), b = findDay(d.target.dataset.day), p = progOfDay(d.id);
+  if (!a || !b || a === b) return;
+  const wa = a.weekday, wb = b.weekday;
+  a.weekday = wb; b.weekday = wa;
+  p.days.sort((x, y) => x.weekday - y.weekday);
+  save();
+  const top = sc.scrollTop;
+  renderDesign(); renderTrain();
+  sc.scrollTop = top;
+  [a, b].forEach(x => document.querySelector(`#designBody .dayBox[data-day="${x.id}"]`)?.classList.add('pop-soft'));
+  toast(`${WEEKDAYS[wa]} ve ${WEEKDAYS[wb]} yer değiştirdi`);
+}
+
 /* Android geri tuşu */
 window.handleBack = () => {
   if (!$('#modal').hidden) { closeModal(); return true; }
+  if (page === 1 && editId) { editId = null; renderDesign(); return true; }
   if (page !== 0) { showPage(0); return true; }
   return false;
 };
