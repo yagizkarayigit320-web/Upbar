@@ -22,12 +22,12 @@ jobs:
       - name: APK derle
         run: gradle --no-daemon assembleDebug
       - name: APK dosyasını hazırla
-        run: cp app/build/outputs/apk/debug/app-debug.apk OverOut.apk
+        run: cp app/build/outputs/apk/debug/app-debug.apk Upbar.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: OverOut
-          path: OverOut.apk
+          name: Upbar
+          path: Upbar.apk
       - name: Releases sayfasına ekle
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "v${{ github.run_number }}-${{ github.run_attempt }}" OverOut.apk --title "Over Out 1.0.${{ github.run_number }}" --notes "OverOut.apk dosyasını telefona indirip kur."
+        run: gh release create "v${{ github.run_number }}-${{ github.run_attempt }}" Upbar.apk --title "Upbar 1.1.${{ github.run_number }}" --notes "Upbar.apk dosyasını telefona indirip eskisinin üzerine kur (eski uygulamayı silme)."
