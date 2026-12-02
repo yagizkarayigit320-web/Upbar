@@ -57,12 +57,20 @@ Ekran adları İngilizce/Türkçe arayüze göre biraz farklı olabilir; ikisini
 | "Drive erişimi reddedildi (403)" | 2. adımda Google Drive API açılmamış. |
 | Google ekranında "Erişim engellendi / uygulama test aşamasında" | 3.4'te kendi Gmail'ini test kullanıcısı olarak ekle. |
 | "İnternet bağlantısı yok" | Telefonun internete bağlı olduğundan emin ol. |
+| "Giriş iptal edildi" / "Giriş ekranı kapatıldı" | Google'ın "Bu uygulama doğrulanmadı" uyarısında **Devam**'a basılmadı (bkz. aşağıda), ya da hesap test kullanıcısı değil (3.4). |
+| "Giriş başarısız (kod ...)" | Kodu ve mesajı not et; çoğunlukla 3. veya 4. adımdaki bir ayardır. |
+
+### "Google bu uygulamayı doğrulamadı" uyarısı
+Uygulama test aşamasında olduğu için giriş sırasında Google bu uyarıyı gösterir. Normaldir:
+**Devam / Continue**'ya bas (bazı telefonlarda önce **Gelişmiş / Advanced** → **Hevy'ye git**), sonra çıkan izin
+ekranında kutucukların **hepsini işaretle** ve **Devam**'a bas. "Geri dön" ya da geri tuşu girişi iptal eder.
 
 `app/imza.keystore` dosyasını değiştirme: SHA-1 bu dosyadan gelir, değişirse giriş çalışmaz.
 
 ## Adımlar (Health Connect)
-Adımlar için Google Cloud ayarı gerekmez. Google Fit'in uygulamalara veri veren bağlantısı Google tarafından
-kapatıldı; adımlar bunun yerine telefondaki **Health Connect**'ten okunur:
+Adımlar için Google Cloud ayarı gerekmez. Google Fit'in uygulamalara veri veren bağlantısı 1 Mayıs 2024'ten beri
+yeni uygulamalara kapalı ve 2026 sonunda tamamen kaldırılıyor; adımlar bu yüzden telefondaki
+**Health Connect**'ten okunur:
 1. Google Fit → Profil → Ayarlar (dişli) → **Health Connect ile senkronize et**'i aç.
    (Samsung Health, Fitbit vb. kullanıyorsan onların ayarlarında da Health Connect eşitlemesi var.)
 2. Uygulama → Kişisel → **Adımlar** → **İzin ver** → "Adımlar" okuma iznini aç.
