@@ -6,6 +6,7 @@
    Giriş bilgisi (e-posta, son eşitleme) programlarla birlikte değil, ayrı tutulur. */
 const CLOUD_KEY = 'overout-google';   // eski ad bilerek korunuyor: değişirse kayıtlı giriş bilgisi kaybolur
 let cloud = (() => { try { return JSON.parse(localStorage.getItem(CLOUD_KEY)) || {}; } catch (e) { return {}; } })();
+let signinError = '';   // son giriş denemesinin hatası; profil başlığında kalıcı gösterilir
 let cloudBusy = '', cloudTimer = 0, cloudDirty = false, cloudPulledAt = 0, cloudMode = '', cloudPending = null;
 const hasCloud = () => !!(native && native.cloudSave);
 const saveCloudInfo = () => { try { localStorage.setItem(CLOUD_KEY, JSON.stringify(cloud)); } catch (e) {} };
@@ -28,7 +29,7 @@ window.renderCloud = () => {
     info = `<b>Misafir</b><small>Google ile giriş yalnızca telefondaki uygulamada çalışır.</small>
       <button class="btn gbtn" disabled>${G_ICON}Google ile giriş yap</button>`;
   } else if (!cloud.email) {
-    info = `<b>Misafir</b><small>Giriş yaparsan programların ve kiloların Google hesabına kaydedilir; uygulamayı silsen bile geri gelir.</small>
+    info = `<b>Misafir</b><small>${signinError ? `<span class="warn">⚠ ${esc(signinError)}</span>` : 'Giriş yaparsan programların ve kiloların Google hesabına kaydedilir; uygulamayı silsen bile geri gelir.'}</small>
       <button class="btn gbtn" data-a="gSignIn"${cloudBusy ? ' disabled' : ''}>${G_ICON}${cloudBusy === 'signin' ? 'Giriş yapılıyor…' : 'Google ile giriş yap'}</button>`;
   } else {
     const status = cloudBusy ? 'Eşitleniyor…' : cloud.error ? `<span class="warn">⚠ ${esc(cloud.error)}</span>` : 'Kaydedildi · ' + cloudTime(cloud.last);
@@ -120,7 +121,8 @@ function chooseModal(c) {
 window.onGoogle = raw => {
   const r = parse(raw);
   cloudBusy = '';
-  if (!r.ok) { toast(r.error || 'Giriş başarısız'); window.renderCloud(); return; }
+  if (!r.ok) { signinError = r.error || 'Giriş başarısız'; toast(signinError); window.renderCloud(); return; }
+  signinError = '';
   const u = r.user || {};
   cloud = {email: u.email || 'Google hesabı', picture: u.picture || '', last: 0, error: ''};
   saveCloudInfo(); window.renderCloud();

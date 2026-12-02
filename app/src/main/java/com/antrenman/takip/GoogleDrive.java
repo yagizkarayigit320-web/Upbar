@@ -85,15 +85,17 @@ final class GoogleDrive {
         Done cb = pending;
         pending = null;
         if (cb == null) return true;
-        if (result != Activity.RESULT_OK) {
-            cb.fail("Giriş iptal edildi", false);
+        /* Google ekranı hata verip kapandığında da sonuç "iptal" gelir; gerçek sebep (hata kodu) intent'in içindedir */
+        if (data == null) {
+            cb.fail("Giriş ekranı kapatıldı (sonuç " + result + ")", false);
             return true;
         }
         try {
             AuthorizationResult r = Identity.getAuthorizationClient(act).getAuthorizationResultFromIntent(data);
-            cb.ok(r.getAccessToken());
+            if (r.getAccessToken() != null) cb.ok(r.getAccessToken());
+            else cb.fail("Google izin vermedi (sonuç " + result + ")", false);
         } catch (Exception e) {
-            cb.fail(describe(e), false);
+            cb.fail(describe(e) + (result != Activity.RESULT_OK ? " · sonuç " + result : ""), false);
         }
         return true;
     }
@@ -103,8 +105,9 @@ final class GoogleDrive {
             int code = ((ApiException) e).getStatusCode();
             if (code == 10) return "Google Cloud ayarı eksik: paket adı veya SHA-1 kayıtlı değil (kod 10)";
             if (code == 7) return "İnternet bağlantısı yok";
-            if (code == 16 || code == 12501) return "Giriş iptal edildi";
-            return "Giriş başarısız (kod " + code + ")";
+            if (code == 16 || code == 12501) return "Giriş iptal edildi (kod " + code + ")";
+            String msg = e.getMessage();
+            return "Giriş başarısız (kod " + code + ")" + (msg != null && !msg.isEmpty() ? ": " + msg : "");
         }
         return e.getMessage() == null ? "Giriş başarısız" : e.getMessage();
     }

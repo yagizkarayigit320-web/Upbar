@@ -3,6 +3,7 @@ package com.antrenman.takip
 import android.app.Activity
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import androidx.health.connect.client.HealthConnectClient
 import androidx.health.connect.client.PermissionController
 import androidx.health.connect.client.permission.HealthPermission
@@ -75,8 +76,16 @@ class HealthSteps(private val act: Activity) {
         }
     }
 
-    /** Health Connect izin ekranını açar; sonuç onActivityResult(REQ_PERMISSION) ile gelir */
+    /**
+     * Health Connect izin ekranını açar. Android 14+ sürümlerinde bu normal bir sistem iznidir
+     * (sonuç onRequestPermissionsResult ile gelir); öncesinde Health Connect uygulamasının ekranı açılır
+     * (sonuç onActivityResult ile gelir).
+     */
     fun requestPermission() {
+        if (Build.VERSION.SDK_INT >= 34) {
+            act.requestPermissions(permissions.toTypedArray(), REQ_PERMISSION)
+            return
+        }
         val intent = PermissionController.createRequestPermissionResultContract().createIntent(act, permissions)
         act.startActivityForResult(intent, REQ_PERMISSION)
     }

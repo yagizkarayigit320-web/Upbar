@@ -164,6 +164,15 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** Android 14+ adım izni sonucu */
+    @Override
+    public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(request, permissions, results);
+        if (request == HealthSteps.REQ_PERMISSION) {
+            web.evaluateJavascript("window.onStepsPermission && window.onStepsPermission()", null);
+        }
+    }
+
     private class Bridge {
         @JavascriptInterface
         public String load() {
