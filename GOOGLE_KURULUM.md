@@ -8,7 +8,7 @@ Ekran adları İngilizce/Türkçe arayüze göre biraz farklı olabilir; ikisini
 
 ## 1. Proje oluştur
 1. https://console.cloud.google.com adresine Google hesabınla gir.
-2. Üstteki proje seçiciden **New project / Yeni proje** → ad: `Hevy` → **Create / Oluştur**.
+2. Üstteki proje seçiciden **New project / Yeni proje** → ad: `Upbar` → **Create / Oluştur**.
 3. Üstte yeni projenin seçili olduğundan emin ol.
 
 ## 2. Google Drive API'yi aç
@@ -17,7 +17,7 @@ Ekran adları İngilizce/Türkçe arayüze göre biraz farklı olabilir; ikisini
 
 ## 3. İzin ekranını ayarla
 1. Sol menü → **Google Auth Platform** (eski adı: *OAuth consent screen / OAuth izin ekranı*) → **Get started / Başlayın**.
-2. Uygulama adı: `Hevy`, destek e-postası: kendi e-postan → İleri.
+2. Uygulama adı: `Upbar`, destek e-postası: kendi e-postan → İleri.
 3. **Audience / Kitle**: `External / Harici` → İleri → iletişim e-postası: kendi e-postan → kabul et → **Create / Oluştur**.
 4. **Audience / Kitle** sayfasında **Test users / Test kullanıcıları** → **Add users** → kendi Gmail adresini ekle → Kaydet.
 5. **Data access / Veri erişimi** → **Add or remove scopes** → şu üçünü ekle → Güncelle → Kaydet:
@@ -33,7 +33,7 @@ Ekran adları İngilizce/Türkçe arayüze göre biraz farklı olabilir; ikisini
 ## 4. Android istemcisi oluştur
 1. **Google Auth Platform** → **Clients / İstemciler** → **Create client / İstemci oluştur**.
 2. Application type / Uygulama türü: **Android**.
-3. Ad: `Hevy Android`
+3. Ad: `Upbar Android`
 4. Package name / Paket adı:
    ```
    com.antrenman.takip
@@ -62,7 +62,7 @@ Ekran adları İngilizce/Türkçe arayüze göre biraz farklı olabilir; ikisini
 
 ### "Google bu uygulamayı doğrulamadı" uyarısı
 Uygulama test aşamasında olduğu için giriş sırasında Google bu uyarıyı gösterir. Normaldir:
-**Devam / Continue**'ya bas (bazı telefonlarda önce **Gelişmiş / Advanced** → **Hevy'ye git**), sonra çıkan izin
+**Devam / Continue**'ya bas (bazı telefonlarda önce **Gelişmiş / Advanced** → **Upbar'a git**), sonra çıkan izin
 ekranında kutucukların **hepsini işaretle** ve **Devam**'a bas. "Geri dön" ya da geri tuşu girişi iptal eder.
 
 `app/imza.keystore` dosyasını değiştirme: SHA-1 bu dosyadan gelir, değişirse giriş çalışmaz.

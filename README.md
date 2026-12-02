@@ -1,4 +1,4 @@
-# Hevy (Android)
+# Upbar (Android)
 
 Kişisel antrenman / progressive overload takip uygulaması.
 
@@ -11,20 +11,20 @@ Yeni uygulama eskisinin üzerine kurulur ve veriler kalır; yedek sadece güvenl
 ### 1. Yeni depo (repository) aç
 1. https://github.com adresine gir ve hesabınla giriş yap.
 2. Sağ üstteki **+** → **New repository**.
-3. **Repository name:** `hevy`
+3. **Repository name:** `upbar`
 4. **Private**'ı seç (imza dosyası depoda olduğu için gizli olması daha güvenli).
 5. "Add a README file" **işaretli olmasın**. **Create repository**'ye bas.
 
 ### 2. Dosyaları yükle
-1. `Hevy.zip` dosyasını bilgisayarında bir klasöre çıkar (sağ tık → Tümünü ayıkla).
-2. Çıkan `hevy` klasörünün **içine** gir. İçinde `.github`, `app`, `build.gradle`, `README.md` … görmelisin.
+1. `Upbar.zip` dosyasını bilgisayarında bir klasöre çıkar (sağ tık → Tümünü ayıkla).
+2. Çıkan `upbar` klasörünün **içine** gir. İçinde `.github`, `app`, `build.gradle`, `README.md` … görmelisin.
 3. GitHub'daki boş depo sayfasında **uploading an existing file** bağlantısına tıkla.
-4. `hevy` klasörünün **içindeki her şeyi** seç (Ctrl+A) ve tarayıcıdaki yükleme alanına sürükle.
+4. `upbar` klasörünün **içindeki her şeyi** seç (Ctrl+A) ve tarayıcıdaki yükleme alanına sürükle.
    (Klasörün kendisini değil, içindekileri sürükle.)
 5. Yükleme bitince en altta **Commit changes**'e bas.
 6. Depo sayfasında `.github` klasörünün göründüğünü kontrol et. Görünmüyorsa:
    **Add file → Create new file** → ad kısmına `.github/workflows/build.yml` yaz →
-   bilgisayardaki `hevy/.github/workflows/build.yml` dosyasını Not Defteri ile açıp içeriğini yapıştır → **Commit changes**.
+   bilgisayardaki `upbar/.github/workflows/build.yml` dosyasını Not Defteri ile açıp içeriğini yapıştır → **Commit changes**.
 
 ### 3. APK'nın derlenmesini bekle
 1. Depoda üstteki **Actions** sekmesine gir. "APK Derle" kendiliğinden başlar.
@@ -34,7 +34,7 @@ Yeni uygulama eskisinin üzerine kurulur ve veriler kalır; yedek sadece güvenl
    Workflow permissions → Read and write permissions** → Save, sonra Actions'ta **Re-run jobs**.
 
 ### 4. Telefona kur
-1. Telefonda GitHub'a gir (tarayıcıdan, hesabınla) → depo → sağdaki **Releases** → en üstteki sürüm → `Hevy.apk`'yı indir.
+1. Telefonda GitHub'a gir (tarayıcıdan, hesabınla) → depo → sağdaki **Releases** → en üstteki sürüm → `Upbar.apk`'yı indir.
 2. İndirilen dosyayı aç → "Bilinmeyen kaynaklardan yükleme" iznini ver → **Yükle**.
 3. Eski uygulama yüklüyse **silme**, doğrudan üzerine kur; programların ve kiloların kalır.
 
