@@ -58,5 +58,6 @@ ve paket adı `com.antrenman.takip`.
   kalori / su hesaplama, ölçüler, adımlar (Health Connect) ve dosyaya yedekleme.
 
 ## Notlar
-- Veriler telefonda tutulur. Google ile giriş yaparsan ayrıca Google Drive'ındaki gizli uygulama klasörüne kaydedilir.
+- Uygulama internetsiz çalışır, veriler telefonda tutulur. Google hesabı bağlıysa değişiklikler internet gelince
+  Google Drive'ındaki gizli uygulama klasörüne aktarılır.
 - Eski sürümden güncellerken mevcut program otomatik olarak ilk program olur ve kullanılmaya devam eder.

@@ -79,7 +79,7 @@ const dateText = k => k.split('-').reverse().slice(0, 2).join('.');
 function tilesHtml() {
   const m = lastMeasure(), st = stepsToday();
   const tiles = [
-    ['calorie', I.flame, 'Kalori hesaplama', S.profile ? `${fmt(calories(S.profile).target)} kcal / gün` : 'Hesapla'],
+    ['calorie', I.flame, S.profile ? 'Kalori' : 'Kalori hesaplama', S.profile ? `${fmt(eatenToday())} / ${fmt(calories(S.profile).target)} kcal` : 'Hesapla'],
     ['water', I.drop, 'Su hesaplama', S.water ? `${num(S.water.liters)} L / gün` : 'Hesapla'],
     ['measure', I.ruler, 'Ölçülerimiz', m ? (m.weight ? `${num(m.weight)} kg · ` : '') + dateText(m.date) : 'Ölçü ekle'],
     ['steps', I.shoe, 'Adımlar', st !== null ? `${fmt(st)} adım bugün` : 'Health Connect']
@@ -99,30 +99,153 @@ function renderProfile() {
   if (Date.now() - steps.at > 60000) loadSteps(true);
 }
 
-/* ---------- Kalori ---------- */
-function calorieModal() {
-  const p = S.profile || {}, r = S.profile ? calories(S.profile) : null;
-  openModal(`<form id="f" novalidate><h3>Kalori hesaplama</h3>
-    ${r ? `<div class="result"><span>Günlük alman gereken kalori</span><strong>${fmt(r.target)}</strong><span>kcal / gün</span>
-      <p class="note">Bazal metabolizma: ${fmt(r.bmr)} kcal · Kilo koruma: ${fmt(r.need)} kcal</p></div>` : ''}
-    <div class="two"><label>Kilo (kg)<input id="pw" inputmode="decimal" value="${p.weight ? num(p.weight) : ''}"></label>
-    <label>Yaş<input id="pa" inputmode="numeric" value="${p.age || ''}"></label></div>
-    <div class="two"><label>Boy (cm)<input id="ph" inputmode="numeric" value="${p.height || ''}"></label>
-    <div><div class="lbl">Cinsiyet</div>${opts('ps', [['e', 'Erkek'], ['k', 'Kadın']], p.sex || '')}</div></div>
-    <div class="lbl">Gün içinde ne kadar hareketlisin?</div>${opts('pj', [[1.2, 'Oturarak'], [1.35, 'Ayakta'], [1.5, 'Bedensel iş']], p.job ?? '')}
-    <div class="lbl">Haftada kaç gün antrenman?</div>${opts('pt', [[0, 'Hiç'], [0.1, '1-2'], [0.2, '3-4'], [0.3, '5+']], p.train ?? '')}
-    <div class="lbl">Hedefin</div>${opts('pg', [[-400, 'Kilo ver'], [0, 'Koru'], [300, 'Kas / kilo al']], p.goal ?? '')}
-    <p class="note">${r && !r.adult ? '18 yaş altında yalnızca kilo koruma tahmini gösterilir.' : 'Bu bir tahmindir (Mifflin-St Jeor). Sağlık durumun varsa diyetisyene danış.'}</p>
-    <div class="err" id="err"></div><button class="btn main">Hesapla ve kaydet</button><button type="button" class="btn" data-a="close">Kapat</button></form>`);
+/* ---------- Yan yana form kutuları ----------
+   Sayılar kutunun içine yazılır. Seçimli kutuda yalnızca seçili değer görünür; dokununca seçenekler o satırın
+   altında tam genişlikte açılır, seçince kapanır. row: kutunun satırı (seçenekler aynı satırın altına gelir). */
+const numTile = (id, label, unit, value, mode = 'decimal') =>
+  `<label class="ftile"><span>${label}</span><div><input id="${id}" inputmode="${mode}" value="${value}" placeholder="–" autocomplete="off"><em>${unit}</em></div></label>`;
+const pickTile = (row, id, label, list, sel, wide) => {
+  const cur = list.find(([v]) => String(v) === String(sel));
+  return `<div class="fpick" id="${id}" data-v="${cur ? cur[0] : ''}"><button type="button" class="ftile${wide ? ' wide' : ''}" style="order:${row * 2}"><span>${label}</span><div><b class="${cur ? '' : 'none'}">${cur ? cur[1] : 'Seç'}</b>${CHEVRON}</div></button>
+    <div class="flist" style="order:${row * 2 + 1}">${list.map(([v, t]) => `<button type="button" data-v="${v}" class="${cur && cur[0] === v ? 'on' : ''}">${t}</button>`).join('')}</div></div>`;
+};
+const formTop = title => `<div class="ftop"><h3>${title}</h3><button type="button" class="fclose" data-a="close" aria-label="Kapat">✕</button></div>`;
+/* onChange her değişiklikte çağrılır (sonuç canlı güncellenir) */
+function bindRows(onChange) {
+  const f = $('#f');
+  f.addEventListener('input', onChange);
+  f.addEventListener('click', e => {
+    const opt = e.target.closest('.flist button'), head = e.target.closest('.fpick > .ftile');
+    if (opt) {
+      const p = opt.closest('.fpick'), b = p.querySelector('.ftile b');
+      p.dataset.v = opt.dataset.v;
+      b.textContent = opt.textContent; b.classList.remove('none');
+      p.querySelectorAll('.flist button').forEach(x => x.classList.toggle('on', x === opt));
+      p.classList.remove('open');
+      onChange();
+    } else if (head) {
+      if (document.activeElement) document.activeElement.blur();
+      const p = head.parentElement, open = !p.classList.contains('open');
+      f.querySelectorAll('.fpick.open').forEach(x => x.classList.remove('open'));
+      p.classList.toggle('open', open);
+      if (open) p.querySelector('.flist').scrollIntoView({block: 'nearest'});
+    }
+  });
+  onChange();
+}
+const numOf = id => Number($(id).value.trim().replace(',', '.'));
+
+/* ---------- Kalori ----------
+   Bilgiler kayıtlıysa günlük takip ekranı, değilse (veya kaleme basılınca) bilgi formu açılır.
+   Yenenler S.meals = {tarih: [{id, time, kcal}]} içinde tutulur; her gün sıfırdan başlar. */
+const mealsToday = () => (S.meals || {})[today()] || [];
+const eatenToday = () => mealsToday().reduce((s, m) => s + m.kcal, 0);
+function calorieModal() { if (S.profile) calorieDay(); else calorieForm(); }
+/* split: halkaya dokununca açılan görünüm; halka kayıtlara göre renklere ayrılır, listede her kaydın rengi ve hedefteki payı yazar */
+const MEAL_COLORS = ['#ffd60a', '#0a84ff', '#ff9f0a', '#30d158', '#ff375f', '#64d2ff', '#bf5af2', '#ac8e68'];
+let calSplit = false;
+/* Satıra tek dokunuş silme çarpısını, çift dokunuş kaloriyi düzenlemeyi açar */
+let mealTap = {k: '', at: 0};
+function mealTapped(row) {
+  const k = row.dataset.k, now = Date.now(), twice = mealTap.k === k && now - mealTap.at < 400;
+  mealTap = twice ? {k: '', at: 0} : {k, at: now};
+  const on = !row.classList.contains('sel');
+  document.querySelectorAll('.mrow.sel').forEach(x => x.classList.remove('sel'));
+  if (twice) editMeal(row); else row.classList.toggle('sel', on);
+}
+function editMeal(row) {
+  const m = mealsToday().find(x => x.id === row.dataset.k), cell = row.querySelector('.mkcal');
+  if (!m || $('#medit')) return;
+  cell.innerHTML = `<input id="medit" inputmode="numeric" enterkeyhint="done" value="${m.kcal}" autocomplete="off"> kcal`;
+  const i = $('#medit');
+  i.focus(); i.select();
+  /* Kutudan çıkınca değer hemen yazılır; ekran biraz sonra çizilir ki aynı anda basılan buton (ör. kapat) boşa gitmesin */
+  i.onblur = () => { storeMeal(i); setTimeout(() => { if (i.isConnected && !$('#modal').hidden) commitMeal(); }, 250); };
+}
+/* Geçersiz sayı yazılırsa eski değer kalır */
+function storeMeal(i) {
+  const m = mealsToday().find(x => x.id === i.closest('.mrow')?.dataset.k), v = Math.round(Number(i.value.trim().replace(',', '.')));
+  const ok = v >= 1 && v <= 10000;
+  if (m && ok && v !== m.kcal) { m.kcal = v; save(); renderProfile(); }
+  return ok;
+}
+function commitMeal() {
+  const i = $('#medit');
+  if (!i) return;
+  i.onblur = null;
+  const ok = storeMeal(i);
+  calorieDay();
+  if (!ok) $('#err').textContent = 'Kalori 1-10000 arasında olmalı.';
+}
+function calorieDay(focus, split = false) {
+  const target = calories(S.profile).target, list = mealsToday(), eaten = eatenToday(), left = target - eaten;
+  const pct = Math.round(eaten / target * 100), R = 64, C = 2 * Math.PI * R;
+  calSplit = split && list.length > 0;
+  const color = i => MEAL_COLORS[i % MEAL_COLORS.length], whole = Math.max(target, eaten), gap = list.length > 1 ? 2 : 0;
+  let pos = 0;
+  const arcs = calSplit ? list.map((m, i) => {
+    const len = m.kcal / whole * C, a = `<circle cx="80" cy="80" r="${R}" class="rseg" style="stroke:${color(i)}" stroke-dasharray="${Math.max(1, len - gap)} ${C}" stroke-dashoffset="${-pos}"/>`;
+    pos += len;
+    return a;
+  }).join('') : `<circle cx="80" cy="80" r="${R}" class="rfg" stroke-dasharray="${C}" stroke-dashoffset="${C * (1 - Math.min(1, pct / 100))}"/>`;
+  openModal(`<form id="f" novalidate>${formTop('Kalori')}
+    <div class="calTop"><div class="ring${left < 0 ? ' over' : ''}" data-a="calSplit" role="button" aria-label="Öğünlere göre göster"><svg viewBox="0 0 160 160"><circle cx="80" cy="80" r="${R}" class="rbg"/>${arcs}</svg>
+      <div><strong>%${pct}</strong><span>doldu</span></div></div>
+      <div class="calInfo"><div class="calGoal"><div><span>Günlük hedef</span><b>${fmt(target)} kcal</b></div><button type="button" class="icon" data-a="calEdit" aria-label="Bilgileri düzenle">${PENCIL}</button></div>
+        <div><span>Bugün yenen</span><b>${fmt(eaten)} kcal</b></div>
+        <div><span>${left < 0 ? 'Hedefin üstünde' : 'Kalan'}</span><b class="${left < 0 ? 'over' : 'okText'}">${fmt(Math.abs(left))} kcal</b></div></div></div>
+    <div class="mlist">${calSplit ? list.map((m, i) => `<div class="mrow"><i class="mdot" style="background:${color(i)}"></i><span class="mtime">${esc(m.time || m.meal || '')}</span><span class="mkcal" style="color:${color(i)}">${fmt(m.kcal)} kcal</span><span class="mpct">%${Math.round(m.kcal / target * 100)}</span></div>`).join('') : list.length ? list.map(m => `<div class="mrow" data-a="mealRow" data-k="${m.id}"><span class="mtime">${esc(m.time || m.meal || '')}</span><span class="mkcal">${fmt(m.kcal)} kcal</span>
+      <button type="button" class="icon" data-a="delMeal" data-k="${m.id}" aria-label="Sil">✕</button></div>`).join('') : '<p class="note center">Bugün henüz bir şey eklemedin.</p>'}</div>
+    <div class="err" id="err"></div>
+    <div class="mbar"><input id="mk" inputmode="numeric" enterkeyhint="done" placeholder="Yediğin kalori" autocomplete="off"><em>kcal</em><button aria-label="Ekle">${ARROW_UP}</button></div></form>`);
+  const l = $('.mlist'); l.scrollTop = l.scrollHeight;
+  if (focus) $('#mk').focus();
+  $('#mk').oninput = () => { $('#err').textContent = ''; };
+
   $('#f').onsubmit = e => {
     e.preventDefault();
-    const n = i => Number($(i).value.trim().replace(',', '.')), v = i => $(i).dataset.v;
-    const weight = n('#pw'), age = n('#pa'), height = n('#ph');
-    if (!(weight >= 30 && weight <= 300) || !(age >= 12 && age <= 100) || !(height >= 120 && height <= 230) || ['#ps', '#pj', '#pt', '#pg'].some(i => v(i) === '')) {
-      $('#err').textContent = 'Tüm alanları doldur (kilo 30-300, yaş 12-100, boy 120-230).'; return;
-    }
-    S.profile = {weight, age, height, sex: v('#ps'), job: +v('#pj'), train: +v('#pt'), goal: +v('#pg')};
-    save(); renderProfile(); calorieModal(); $('#sheet').scrollTop = 0;
+    if ($('#medit')) { commitMeal(); return; }
+    const kcal = Math.round(numOf('#mk'));
+    if (!(kcal >= 1 && kcal <= 10000)) { $('#err').textContent = 'Kaç kalori yediğini yaz (1-10000).'; return; }
+    const k = today(), d = new Date();
+    S.meals = S.meals || {};
+    S.meals[k] = (S.meals[k] || []).concat({id: uid(), time: pad(d.getHours()) + ':' + pad(d.getMinutes()), kcal});
+    save(); renderProfile(); calorieDay(true);
+  };
+}
+function calorieForm() {
+  const p = S.profile || {};
+  openModal(`<form id="f" novalidate>${formTop(S.profile ? 'Bilgileri düzenle' : 'Kalori hesaplama')}
+    <div class="result" id="res"></div>
+    <div class="fgrid three">
+      ${numTile('pw', 'Kilo', 'kg', p.weight ? num(p.weight) : '')}
+      ${numTile('ph', 'Boy', 'cm', p.height || '', 'numeric')}
+      ${numTile('pa', 'Yaş', '', p.age || '', 'numeric')}
+    </div>
+    <div class="fgrid">
+      ${pickTile(0, 'ps', 'Cinsiyet', [['e', 'Erkek'], ['k', 'Kadın']], p.sex ?? '')}
+      ${pickTile(0, 'pg', 'Hedef', [[-400, 'Kilo ver'], [0, 'Koru'], [300, 'Kas / kilo al']], p.goal ?? '')}
+      ${pickTile(1, 'pj', 'Günlük hareket', [[1.2, 'Oturarak'], [1.35, 'Ayakta'], [1.5, 'Bedensel iş']], p.job ?? '')}
+      ${pickTile(1, 'pt', 'Antrenman', [[0, 'Hiç'], [0.1, '1-2 gün'], [0.2, '3-4 gün'], [0.3, '5+ gün']], p.train ?? '')}
+    </div>
+    <div class="err" id="err"></div><button class="btn main">Kaydet</button>
+    <p class="note center">Tahmini değerdir (Mifflin-St Jeor). Sağlık durumun varsa diyetisyene danış.</p></form>`);
+  const read = () => {
+    const v = i => $(i).dataset.v, weight = numOf('#pw'), age = numOf('#pa'), height = numOf('#ph');
+    if (!(weight >= 30 && weight <= 300) || !(age >= 12 && age <= 100) || !(height >= 120 && height <= 230) || ['#ps', '#pj', '#pt', '#pg'].some(i => v(i) === '')) return null;
+    return {weight, age, height, sex: v('#ps'), job: +v('#pj'), train: +v('#pt'), goal: +v('#pg')};
+  };
+  bindRows(() => {
+    const x = read(), r = x && calories(x);
+    $('#err').textContent = '';
+    $('#res').innerHTML = r ? `<strong>${fmt(r.target)}</strong><span>kcal / gün</span><small>Bazal ${fmt(r.bmr)} · Koruma ${fmt(r.need)} kcal${r.adult ? '' : ' · 18 yaş altı için yalnızca koruma'}</small>`
+      : '<strong class="dim">–</strong><span>Bilgileri doldurunca burada görünür</span>';
+  });
+  $('#f').onsubmit = e => {
+    e.preventDefault();
+    const x = read();
+    if (!x) { $('#err').textContent = 'Tüm kutuları doldur (kilo 30-300, boy 120-230, yaş 12-100).'; return; }
+    S.profile = x; save(); renderProfile(); calorieDay();
   };
 }
 
@@ -131,22 +254,31 @@ function calorieModal() {
 function waterModal() {
   const w = S.water || {}, m = lastMeasure();
   const weight = w.weight || (m && m.weight) || (S.profile && S.profile.weight) || '';
-  openModal(`<form id="f" novalidate><h3>Su hesaplama</h3>
-    ${S.water ? `<div class="result water"><span>Günlük içmen gereken su</span><strong>${num(S.water.liters)} L</strong>
-      <span>≈ ${Math.round(S.water.liters * 4)} bardak (250 ml)</span></div>` : ''}
-    <div class="two"><label>Kilo (kg)<input id="ww" inputmode="decimal" value="${weight ? num(weight) : ''}"></label>
-    <label>Günlük antrenman (dk)<input id="wm" inputmode="numeric" value="${w.minutes ?? 60}"></label></div>
-    <div class="lbl">Hava</div>${opts('wh', [[0, 'Normal'], [1, 'Sıcak / çok terliyorum']], w.hot ? 1 : 0)}
-    <p class="note">Tahmini bir değerdir: kilo başına 33 ml, her 30 dk antrenman için +350 ml, sıcak havada +500 ml.</p>
-    <div class="err" id="err"></div><button class="btn main">Hesapla ve kaydet</button><button type="button" class="btn" data-a="close">Kapat</button></form>`);
+  openModal(`<form id="f" novalidate>${formTop('Su hesaplama')}
+    <div class="result water" id="res"></div>
+    <div class="fgrid">
+      ${numTile('ww', 'Kilo', 'kg', weight ? num(weight) : '')}
+      ${numTile('wm', 'Günlük antrenman', 'dk', w.minutes ?? 60, 'numeric')}
+      ${pickTile(1, 'wh', 'Hava', [[0, 'Normal'], [1, 'Sıcak / çok terliyorum']], w.hot ? 1 : 0, true)}
+    </div>
+    <div class="err" id="err"></div><button class="btn main">Kaydet</button>
+    <p class="note center">Tahmini değerdir.</p></form>`);
+  const read = () => {
+    const weight = numOf('#ww'), minutes = numOf('#wm'), hot = $('#wh').dataset.v === '1';
+    if (!(weight >= 30 && weight <= 300) || !(minutes >= 0 && minutes <= 600)) return null;
+    return {weight, minutes, hot, liters: Math.round((weight * 0.033 + minutes / 30 * 0.35 + (hot ? 0.5 : 0)) * 10) / 10};
+  };
+  bindRows(() => {
+    const x = read();
+    $('#err').textContent = '';
+    $('#res').innerHTML = x ? `<strong>${num(x.liters)} L</strong><span>günde ≈ ${Math.round(x.liters * 4)} bardak</span>`
+      : '<strong class="dim">–</strong><span>Kilonu yazınca burada görünür</span>';
+  });
   $('#f').onsubmit = e => {
     e.preventDefault();
-    const weight = Number($('#ww').value.trim().replace(',', '.')), minutes = Number($('#wm').value.trim() || 0), hot = $('#wh').dataset.v === '1';
-    if (!(weight >= 30 && weight <= 300)) { $('#err').textContent = 'Kilonu yaz (30-300).'; return; }
-    if (!(minutes >= 0 && minutes <= 600)) { $('#err').textContent = 'Antrenman süresini dakika olarak yaz.'; return; }
-    const liters = Math.round((weight * 0.033 + minutes / 30 * 0.35 + (hot ? 0.5 : 0)) * 10) / 10;
-    S.water = {weight, minutes, hot, liters};
-    save(); renderProfile(); waterModal(); $('#sheet').scrollTop = 0;
+    const x = read();
+    if (!x) { $('#err').textContent = 'Kilo 30-300 kg, antrenman 0-600 dk olmalı.'; return; }
+    S.water = x; save(); closeModal(); renderProfile(); toast('Su hedefin kaydedildi');
   };
 }
 
@@ -254,6 +386,11 @@ document.addEventListener('click', e => {
   else if (a === 'volWeeks') { S.settings.volWeeks = +b.dataset.n; save(); renderProfile(); }
   else if (a === 'volWeek') volumeWeekModal(+b.dataset.i);
   else if (a === 'delMeasure') { S.measures = (S.measures || []).filter(x => x.date !== b.dataset.k); save(); renderProfile(); measureModal(); }
+  else if (a === 'calEdit') calorieForm();
+  else if (a === 'mealRow') { if (!e.target.closest('#medit')) mealTapped(b); }
+  else if (a === 'calSplit') calorieDay(false, !calSplit);
+  else if (a === 'delMeal' && mealTap.k === b.dataset.k && Date.now() - mealTap.at < 400) mealTapped(b.closest('.mrow'));   // çift dokunuş çarpıya denk geldiyse silme
+  else if (a === 'delMeal') { const k = today(); S.meals = S.meals || {}; S.meals[k] = mealsToday().filter(m => m.id !== b.dataset.k); save(); renderProfile(); calorieDay(); }
   else if (a === 'hcInstall' && native && native.healthInstall) native.healthInstall();
   else if (a === 'hcPerm' && native && native.stepsPermission) native.stepsPermission();
   else if (a === 'hcRetry') loadSteps();

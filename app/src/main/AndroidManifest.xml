@@ -3,6 +3,8 @@
     <uses-permission android:name="android.permission.VIBRATE" />
     <!-- Yalnızca Google girişi, Google Drive'a yedekleme ve profil fotoğrafı için -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- İnternetin gelip gittiğini anlamak için (kullanıcıya sorulmaz) -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- Adımları Health Connect'ten okumak için (yalnızca okuma) -->
     <uses-permission android:name="android.permission.health.READ_STEPS" />
 

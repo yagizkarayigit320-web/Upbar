@@ -310,3 +310,61 @@ button{transition:transform .12s,background-color .2s,color .2s,opacity .12s}
 @keyframes rise{from{opacity:0;transform:translateY(12px)}}
 
 @media (max-width:360px){.card{padding:10px 10px 10px 12px;gap:8px}.step{width:128px}.step button{width:32px}.step .val{font-size:15px}}
+
+/* Sade form satırları (kalori, su) */
+.ftop{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px}
+.ftop h3{margin:0}
+.fclose{width:36px;height:36px;margin:-6px -6px -6px 0;border-radius:50%;color:var(--muted);font-size:16px}
+.fgrid{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:6px}
+.fgrid.three{grid-template-columns:repeat(3,minmax(0,1fr))}
+.fpick{display:contents}
+.ftile{display:block;min-width:0;margin:0;padding:5px 10px;background:var(--box);border:1px solid transparent;border-radius:10px;text-align:left;color:var(--text)}
+.ftile.wide{grid-column:1/-1}
+.ftile:focus-within,.fpick.open .ftile{border-color:var(--muted)}
+.ftile>span{display:block;color:var(--muted);font-size:11px;line-height:1.25;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ftile>div{display:flex;align-items:center;gap:4px;min-height:21px;margin-top:1px}
+.ftile input{flex:1;width:0;min-width:0;margin:0;padding:0;background:none;border:0;border-radius:0;font-size:16px;line-height:1.3;font-weight:600}
+.ftile em{font-style:normal;color:var(--muted);font-size:12px}
+.ftile em:empty{display:none}
+.ftile b{flex:1;min-width:0;font-size:14.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ftile b.none,.result .dim{color:var(--muted);font-weight:500}
+.ftile svg.chev{width:13px;height:13px;transform:rotate(90deg);transition:transform .2s}
+.fpick.open svg.chev{transform:rotate(-90deg)}
+.flist{display:none;grid-column:1/-1;gap:4px;padding:4px;background:#00000040;border-radius:10px}
+.fpick.open .flist{display:flex}
+.flist button{flex:1 1 auto;min-height:40px;padding:0 6px;border-radius:8px;color:var(--muted);font-size:13.5px;font-weight:600}
+.flist button.on{background:var(--text);color:var(--on)}
+.result small{display:block;color:var(--muted);font-size:12px;margin-top:4px}
+#f #res{padding:8px 10px;margin-bottom:6px;border-radius:10px}
+#f #res strong{font-size:30px;line-height:1.2}
+#f #res span{font-size:12px}
+
+/* Günlük kalori takibi */
+.calTop{display:flex;align-items:center;gap:14px;margin:4px 0 12px}
+.calTop .ring{flex:none;width:124px;height:124px;margin:0}
+.calTop .ring strong{font-size:26px}
+.ring.over .rfg{stroke:#ff9f0a}
+.calInfo{flex:1;min-width:0;display:flex;flex-direction:column;gap:7px}
+.calInfo span{display:block;color:var(--muted);font-size:11.5px;line-height:1.25}
+.calInfo b{display:block;font-size:16px;font-weight:600}
+.calInfo b.over{color:#ff9f0a}
+.calGoal{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.mlist{max-height:210px;overflow-y:auto}
+.mlist .icon{width:28px;height:40px;background:none;font-size:15px}
+.mtime{flex:1;color:var(--muted);font-size:14px;font-variant-numeric:tabular-nums}
+.mkcal{flex:none;text-align:right;font-size:15px;font-weight:600;white-space:nowrap}
+.mbar{display:flex;align-items:center;gap:8px;background:var(--box);border-radius:24px;padding:4px 4px 4px 16px}
+.mbar input{flex:1;width:0;min-width:0;margin:0;padding:8px 0;background:none;border:0;font-size:16px}
+.mbar em{font-style:normal;color:var(--muted);font-size:13px}
+.mbar button{flex:none;width:40px;height:40px;border-radius:50%;background:var(--text);color:var(--on);display:grid;place-items:center}
+.calTop .ring{cursor:pointer}
+.ring .rseg{stroke-linecap:butt}
+.mdot{flex:none;width:11px;height:11px;border-radius:50%}
+.mpct{flex:none;width:44px;text-align:right;color:var(--muted);font-size:13px}
+/* Silme butonu yalnızca satıra dokununca görünür */
+.mlist .mrow{min-height:48px;padding:4px 0}
+.mlist .mrow:not(.sel) .icon{visibility:hidden}
+.mlist .mrow.sel .icon{color:var(--danger)}
+.mkcal input{display:inline-block;width:72px;margin:0;padding:6px 8px;font-size:16px;font-weight:600;text-align:right;border-radius:8px}
+.mlist .mrow{gap:2px}
+.mlist .mdot{margin-right:8px}
